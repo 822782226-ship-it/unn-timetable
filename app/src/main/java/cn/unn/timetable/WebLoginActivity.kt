@@ -1,7 +1,11 @@
 package cn.unn.timetable
 
 import android.app.Activity
+import android.content.ContentValues
 import android.graphics.Color
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Base64
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -20,9 +24,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 网页登录：WebView 用桌面 UA 直开正方教务登录页 jw.unn.edu.cn，
- * 用户填学号、密码、验证码登录（手机扫一网通办二维码只会进公众号，不能用）。
- * 也可切到桌面版一网通办，页面会自动点「账号登录」。
+ * 网页登录，两个入口都保留：
+ * 1) 微信扫码（默认）：桌面 UA 打开一网通办统一身份认证，页面显示微信扫码登录二维码
+ *    （移动 UA 只会给公众号关注码，所以必须桌面 UA）。点「保存二维码」或长按二维码
+ *    存到相册，微信扫一扫选相册图片确认登录，WebView 自动跳转进一网通办。
+ * 2) 账号密码：直开正方教务登录页，填学号、密码、验证码。
  * 登录后保持登录态，进入个人课表页可抓表格解析导入。
  */
 class WebLoginActivity : Activity() {
@@ -34,6 +40,7 @@ class WebLoginActivity : Activity() {
 
     private lateinit var web: WebView
     private lateinit var store: Store
+    private var scanMode = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +60,7 @@ class WebLoginActivity : Activity() {
             setOnClickListener { finish() }
         })
         bar.addView(TextView(this).apply {
-            text = "网页登录教务"
+            text = "登录教务"
             textSize = 16f
             setTextColor(Color.parseColor("#2B2B2B"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -66,7 +73,7 @@ class WebLoginActivity : Activity() {
         })
         root.addView(bar)
         root.addView(TextView(this).apply {
-            text = "填学号、密码、验证码登录教务 → 打开「个人课表查询」→ 点右上「导入本页课表」。页面太小可双指缩放。"
+            text = "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录 → 进「教务系统」→「个人课表查询」→ 点右上「导入本页课表」。也可切换账号密码登录。页面太小可双指缩放。"
             textSize = 13f
             setTextColor(Color.parseColor("#8A8578"))
             setPadding(dp(16), 0, dp(16), dp(8))
@@ -77,16 +84,22 @@ class WebLoginActivity : Activity() {
             setPadding(dp(16), 0, dp(16), dp(8))
         }
         switchRow.addView(Button(this).apply {
-            text = "教务账号登录"
+            text = "微信扫码登录"
             isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { web.loadUrl(JW_LOGIN) }
+            setOnClickListener { scanMode = true; web.loadUrl(EHALL) }
         })
         switchRow.addView(Button(this).apply {
-            text = "一网通办(桌面版)"
+            text = "账号密码登录"
             isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { web.loadUrl(EHALL) }
+            setOnClickListener { scanMode = false; web.loadUrl(JW_LOGIN) }
+        })
+        switchRow.addView(Button(this).apply {
+            text = "保存二维码"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { saveQr() }
         })
         root.addView(switchRow)
 
@@ -98,7 +111,7 @@ class WebLoginActivity : Activity() {
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
-            // 桌面 UA：一网通办移动端只给公众号二维码，桌面版才有账号密码登录
+            // 桌面 UA：移动端只给公众号关注码，桌面版统一认证才有微信扫码登录码
             settings.userAgentString =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -109,11 +122,11 @@ class WebLoginActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     CookieManager.getInstance().flush()
-                    // 一网通办/统一认证默认可能是扫码页，自动切到账号密码登录
-                    view?.evaluateJavascript(
+                    // 扫码模式：自动切到微信扫码登录页签（不是公众号关注码）
+                    if (scanMode) view?.evaluateJavascript(
                         "(function(){var els=document.querySelectorAll('a,button,span,div,li');" +
                         "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();" +
-                        "if(t==='账号登录'||t==='密码登录'||t==='用户名登录'||t==='账号密码登录')" +
+                        "if(t==='微信扫码登录'||t==='扫码登录'||t==='微信登录'||t==='企业微信扫码')" +
                         "{els[i].click();break;}}})();", null
                     )
                 }
@@ -125,7 +138,79 @@ class WebLoginActivity : Activity() {
         root.addView(web)
         setContentView(root)
 
-        web.loadUrl(JW_LOGIN)
+        // 长按二维码图片保存到相册
+        web.setOnLongClickListener {
+            val hit = web.hitTestResult
+            val url = hit.extra
+            if ((hit.type == WebView.HitTestResult.IMAGE_TYPE ||
+                    hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) && url != null) {
+                saveQrFromUrl(url); true
+            } else false
+        }
+        web.loadUrl(EHALL)
+    }
+
+    /** 找页面里最大的二维码图（img 或 canvas），转 dataURL 交 Bridge 保存。 */
+    private fun saveQr() {
+        val js = """
+            (function(){
+              var best=null,bestArea=0;
+              document.querySelectorAll('img,canvas').forEach(function(el){
+                var w=el.naturalWidth||el.width||el.clientWidth, h=el.naturalHeight||el.height||el.clientHeight;
+                var a=w*h;
+                if(w>=80&&h>=80&&Math.abs(w-h)<w*0.3&&a>bestArea){best=el;bestArea=a;}
+              });
+              if(!best){UnnBridge.onQr('');return;}
+              try{
+                var c=document.createElement('canvas');
+                c.width=best.naturalWidth||best.width||best.clientWidth;
+                c.height=best.naturalHeight||best.height||best.clientHeight;
+                c.getContext('2d').drawImage(best,0,0,c.width,c.height);
+                UnnBridge.onQr(c.toDataURL('image/png'));
+              }catch(e){ UnnBridge.onQr(best.src||''); }
+            })();
+        """.trimIndent()
+        web.evaluateJavascript(js, null)
+    }
+
+    private fun saveQrFromUrl(url: String) {
+        if (url.startsWith("data:")) { saveQrData(url); return }
+        Thread {
+            try {
+                val bytes = java.net.URL(url).openStream().readBytes()
+                runOnUiThread { writeToAlbum(bytes) }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "保存失败：${'$'}{e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun saveQrData(dataUrl: String) {
+        try {
+            val b64 = dataUrl.substringAfter("base64,", "")
+            if (b64.isEmpty()) throw Exception("没识别到二维码，先等二维码加载出来")
+            writeToAlbum(Base64.decode(b64, Base64.DEFAULT))
+        } catch (e: Exception) {
+            Toast.makeText(this, "保存失败：${'$'}{e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun writeToAlbum(bytes: ByteArray) {
+        try {
+            val name = "unn-login-qr-${'$'}{System.currentTimeMillis()}.png"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= 29)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/南院课表")
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw Exception("无法写入相册")
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            Toast.makeText(this, "二维码已存相册，打开微信扫一扫选相册图片登录", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "保存失败：${'$'}{e.message}，可截图后微信扫相册", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -155,6 +240,15 @@ class WebLoginActivity : Activity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface
+        fun onQr(data: String) {
+            runOnUiThread {
+                if (data.isEmpty()) Toast.makeText(
+                    this@WebLoginActivity, "没找到二维码，等页面加载完或点「微信扫码登录」刷新", Toast.LENGTH_LONG
+                ).show() else if (data.startsWith("data:")) saveQrData(data) else saveQrFromUrl(data)
+            }
+        }
+
         @JavascriptInterface
         fun onRows(json: String, title: String, url: String) {
             runOnUiThread {
