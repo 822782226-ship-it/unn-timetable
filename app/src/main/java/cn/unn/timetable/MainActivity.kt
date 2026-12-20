@@ -51,6 +51,11 @@ class MainActivity : Activity() {
         render()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::content.isInitialized) render()
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun rounded(color: Int, radiusDp: Int = 16): GradientDrawable =
@@ -417,6 +422,25 @@ class MainActivity : Activity() {
             }
         }
         c.addView(syncBtn)
+
+        val scanBtn = Button(this).apply {
+            text = "微信扫码登录（推荐）"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            background = rounded(Color.parseColor("#07C160"), 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                startActivity(android.content.Intent(this@MainActivity, WebLoginActivity::class.java))
+            }
+        }
+        c.addView(scanBtn)
+        c.addView(text(
+            "密码登不进去就用扫码：微信扫一网通办二维码登录，进入个人课表后一键导入。",
+            13f, muted
+        ).apply { setPadding(0, dp(8), 0, 0) })
         content.addView(c)
 
         val addBtn = Button(this).apply {
