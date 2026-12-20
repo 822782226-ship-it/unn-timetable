@@ -1,1 +1,68 @@
-# unn-timetable
+# 南院课表（unn-timetable）
+
+为**南宁学院**学生做的开源课表 App，类似超级课程表 / NewClass：嫌学校教务太难用，就自己写一个。
+
+免费、开源、无广告。**非学校官方应用**，与南宁学院无隶属关系。
+
+## 功能
+
+- **今日课表**：今天的课 + 明日预告，按节次排序
+- **周课表**：按周查看，可切换上一周 / 下一周，自动过滤单双周
+- **成绩查询**：同步教务成绩、学分、绩点
+- **考试信息**：考试时间、考场、座位号
+- **手动加课**：同步不了也能自己加，长按课程删除
+- **教务同步**：填学号 + 教务密码，直连正方教务系统同步
+
+## 下载安装（安卓）
+
+1. 打开本仓库的 **Releases** 页面
+2. 下载 `unn-timetable.apk`
+3. 手机上点开安装（需要允许「安装未知应用」）
+
+每次代码更新，GitHub Actions 会自动打包新 APK 并更新到 Releases 的 `latest` 版本。
+
+> iOS 暂不支持（没有苹果开发者账号）。代码是原生 Kotlin，只做了安卓版。
+
+## 教务同步说明
+
+- 学校教务是正方系统：`jw.unn.edu.cn`（一网通办 `ehall.unn.edu.cn` 跳转进入）
+- App 在**本机直连**学校教务：先拿学校下发的 RSA 公钥加密密码，再登录调用课表 / 成绩 / 考试接口
+- **账号密码不经过任何第三方服务器**；密码用 Android Keystore 加密后只存在你手机本地
+- 正方系统各校配置略有差异：如果学校开启验证码或改了接口，同步可能失败，App 会给出明确报错；手动加课不受影响
+- 课表、成绩、考试数据以学校教务系统为准
+
+## 本地打包
+
+需要 JDK 17 和 Android SDK（compileSdk 34）：
+
+```bash
+# 有 Gradle 8.7 的环境
+gradle assembleDebug
+# APK 在 app/build/outputs/apk/debug/app-debug.apk
+```
+
+也可以用 Android Studio 打开本项目直接运行。仓库没有提交 Gradle Wrapper 的 jar 文件，CI 里用 `gradle/actions/setup-gradle` 安装 Gradle 8.7 后打包。
+
+## 技术栈
+
+- 原生 Kotlin，纯程序化 UI，**零第三方依赖**
+- 网络：`HttpURLConnection`；密码加密：RSA（教务公钥）+ Android Keystore AES-GCM（本地存储）
+- 打包：GitHub Actions 自动构建并发布到 Releases
+
+## 项目结构
+
+```
+app/src/main/java/cn/unn/timetable/
+├── MainActivity.kt      # 五个页面：今日 / 课表 / 成绩 / 考试 / 我的
+├── ZhengfangClient.kt   # 正方教务登录与课表、成绩、考试同步
+├── Store.kt             # 本地存储（密码 Keystore 加密）
+└── Models.kt            # 课程 / 成绩 / 考试数据模型
+```
+
+## 免责声明
+
+本项目为学生个人开源作品，非南宁学院官方应用。教务账号请只在自己的手机上使用，不要把账号密码发给任何人。因使用本 App 造成的账号或数据问题，作者不承担责任；如学校要求下线，将配合处理。
+
+## License
+
+MIT
