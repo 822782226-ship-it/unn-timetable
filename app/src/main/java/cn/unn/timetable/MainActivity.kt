@@ -424,7 +424,7 @@ class MainActivity : Activity() {
         c.addView(syncBtn)
 
         val scanBtn = Button(this).apply {
-            text = "微信扫码登录（推荐）"
+            text = "网页登录教务（账号密码）"
             isAllCaps = false
             textSize = 16f
             setTextColor(Color.WHITE)
@@ -438,7 +438,7 @@ class MainActivity : Activity() {
         }
         c.addView(scanBtn)
         c.addView(text(
-            "密码登不进去就用扫码：微信扫一网通办二维码登录，进入个人课表后一键导入。",
+            "自动同步登不进去就用网页登录：在网页里填学号密码验证码，进入个人课表后一键导入。",
             13f, muted
         ).apply { setPadding(0, dp(8), 0, 0) })
         content.addView(c)

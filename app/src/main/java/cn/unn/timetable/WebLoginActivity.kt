@@ -20,11 +20,17 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 微信扫码登录：WebView 打开一网通办 ehall.unn.edu.cn，
- * 用户用微信扫码登录后保持登录态，可进入教务课表页查看，
- * 并尝试抓取课表/成绩页面表格解析导入。
+ * 网页登录：WebView 用桌面 UA 直开正方教务登录页 jw.unn.edu.cn，
+ * 用户填学号、密码、验证码登录（手机扫一网通办二维码只会进公众号，不能用）。
+ * 也可切到桌面版一网通办，页面会自动点「账号登录」。
+ * 登录后保持登录态，进入个人课表页可抓表格解析导入。
  */
 class WebLoginActivity : Activity() {
+
+    companion object {
+        private const val JW_LOGIN = "https://jw.unn.edu.cn/jwglxt/xtgl/login_slogin.html"
+        private const val EHALL = "https://ehall.unn.edu.cn/"
+    }
 
     private lateinit var web: WebView
     private lateinit var store: Store
@@ -47,7 +53,7 @@ class WebLoginActivity : Activity() {
             setOnClickListener { finish() }
         })
         bar.addView(TextView(this).apply {
-            text = "微信扫码登录一网通办"
+            text = "网页登录教务"
             textSize = 16f
             setTextColor(Color.parseColor("#2B2B2B"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -60,11 +66,29 @@ class WebLoginActivity : Activity() {
         })
         root.addView(bar)
         root.addView(TextView(this).apply {
-            text = "用微信扫页面二维码登录 → 点「教务系统」→「个人课表查询」，打开课表后点右上「导入本页课表」。"
+            text = "填学号、密码、验证码登录教务 → 打开「个人课表查询」→ 点右上「导入本页课表」。页面太小可双指缩放。"
             textSize = 13f
             setTextColor(Color.parseColor("#8A8578"))
             setPadding(dp(16), 0, dp(16), dp(8))
         })
+
+        val switchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), 0, dp(16), dp(8))
+        }
+        switchRow.addView(Button(this).apply {
+            text = "教务账号登录"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { web.loadUrl(JW_LOGIN) }
+        })
+        switchRow.addView(Button(this).apply {
+            text = "一网通办(桌面版)"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { web.loadUrl(EHALL) }
+        })
+        root.addView(switchRow)
 
         web = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -74,12 +98,24 @@ class WebLoginActivity : Activity() {
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
+            // 桌面 UA：一网通办移动端只给公众号二维码，桌面版才有账号密码登录
             settings.userAgentString =
-                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            settings.setSupportZoom(true)
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     CookieManager.getInstance().flush()
+                    // 一网通办/统一认证默认可能是扫码页，自动切到账号密码登录
+                    view?.evaluateJavascript(
+                        "(function(){var els=document.querySelectorAll('a,button,span,div,li');" +
+                        "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();" +
+                        "if(t==='账号登录'||t==='密码登录'||t==='用户名登录'||t==='账号密码登录')" +
+                        "{els[i].click();break;}}})();", null
+                    )
                 }
             }
             addJavascriptInterface(Bridge(), "UnnBridge")
@@ -89,7 +125,7 @@ class WebLoginActivity : Activity() {
         root.addView(web)
         setContentView(root)
 
-        web.loadUrl("https://ehall.unn.edu.cn/")
+        web.loadUrl(JW_LOGIN)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -99,12 +135,18 @@ class WebLoginActivity : Activity() {
         val js = """
             (function(){
               var rows=[];
-              document.querySelectorAll('table tr').forEach(function(tr){
+              var docs=[document];
+              document.querySelectorAll('iframe').forEach(function(f){
+                try{ if(f.contentDocument) docs.push(f.contentDocument); }catch(e){}
+              });
+              docs.forEach(function(doc){
+              doc.querySelectorAll('table tr').forEach(function(tr){
                 var cells=[];
                 tr.querySelectorAll('td,th').forEach(function(td){
                   cells.push((td.innerText||'').trim().replace(/\s+/g,' '));
                 });
                 if(cells.join('').length>0) rows.push(cells);
+              });
               });
               UnnBridge.onRows(JSON.stringify(rows), document.title, location.href);
             })();
@@ -129,7 +171,7 @@ class WebLoginActivity : Activity() {
                     if (courses.isEmpty() && grades.isEmpty()) {
                         Toast.makeText(
                             this@WebLoginActivity,
-                            "本页没识别到课表/成绩，先扫码登录进入「个人课表查询」再导入",
+                            "本页没识别到课表/成绩，先登录进入「个人课表查询」再导入",
                             Toast.LENGTH_LONG
                         ).show()
                         return@runOnUiThread
