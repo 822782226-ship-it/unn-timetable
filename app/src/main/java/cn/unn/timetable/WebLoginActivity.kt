@@ -215,25 +215,141 @@ class WebLoginActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    /** 抓当前页面所有表格文本，交给 Bridge 解析。 */
+    /**
+     * 抓课表：正方课表是网格表，星期在列头、节次在行头、课程在交叉单元格里
+     * （含课程名、(1-2节)第8周、教室、教师），旧版按行找“星期一”必然漏掉。
+     * 这里在页面里展开 rowspan/colspan 成网格，按列头星期 + 行头节次解析每个
+     * 单元格，递归进 iframe；同时把原始行文本带回做成绩/列表视图兜底。
+     */
     private fun grabPage() {
         val js = """
             (function(){
-              var rows=[];
-              var docs=[document];
-              document.querySelectorAll('iframe').forEach(function(f){
-                try{ if(f.contentDocument) docs.push(f.contentDocument); }catch(e){}
-              });
-              docs.forEach(function(doc){
-              doc.querySelectorAll('table tr').forEach(function(tr){
-                var cells=[];
-                tr.querySelectorAll('td,th').forEach(function(td){
-                  cells.push((td.innerText||'').trim().replace(/\s+/g,' '));
+              var courses=[], seen={}, rows=[];
+              function docsOf(doc,out){
+                out.push(doc);
+                doc.querySelectorAll('iframe,frame').forEach(function(f){
+                  try{ if(f.contentDocument) docsOf(f.contentDocument,out); }catch(e){}
                 });
-                if(cells.join('').length>0) rows.push(cells);
+                return out;
+              }
+              function txt(el){ return ((el.innerText||el.textContent||'')+'').replace(/ /g,' '); }
+              function lines(s){
+                return s.split(/\n+/).map(function(x){
+                  return x.replace(/[-]/g,'').trim().replace(/\s+/g,' ');
+                }).filter(function(x){ return x.length>0; });
+              }
+              function weekdayOf(s){
+                var m=s.replace(/\s/g,'').match(/(?:星期|周)([一二三四五六日天])/);
+                if(!m) return 0;
+                var i='一二三四五六日天'.indexOf(m[1])+1;
+                return i>7?7:i;
+              }
+              function parseBlock(text, weekday, rowSection, rowspan){
+                var ls=lines(text);
+                if(ls.length===0) return;
+                var joined=ls.join(' ');
+                var sec=joined.match(/(\d+)\s*[-~至]\s*(\d+)\s*节/) ||
+                        joined.match(/第\s*(\d+)\s*节/);
+                var wk=joined.match(/(?:第)?(\d+(?:\s*[-,，、]\s*\d+)*)\s*周(\s*[（(][单双][)）])?/);
+                if(!sec && !wk) return;
+                var secLine=-1;
+                for(var i=0;i<ls.length;i++){
+                  if(/节|周/.test(ls[i]) && /\d/.test(ls[i])){ secLine=i; break; }
+                }
+                var name=ls[0].replace(/^【[^】]*】/,'')
+                  .replace(/\s*[（(]\d+\s*[-~至]\s*\d+\s*节.*$/,'')
+                  .replace(/\s*第?\d+(?:\s*[-,，、]\s*\d+)*\s*周.*$/,'').trim();
+                if(!name || name.length<2 || /星期|节次|时间段|课程名称/.test(name)) return;
+                var start=sec?parseInt(sec[1]):rowSection;
+                if(!start) return;
+                var end=sec&&sec[2]?parseInt(sec[2]):start+Math.max(1,rowspan||1)-1;
+                var weeks=wk?(wk[1].replace(/\s/g,'')+'周'+(wk[2]?wk[2].replace(/\s/g,''):'')):'';
+                var rest=secLine>=0?ls.slice(secLine+1):[];
+                rest=rest.filter(function(x){
+                  return !/学院|学部|系$|待筛选|已选上/.test(x);
+                });
+                var room=rest.length>0?rest[0]:'';
+                var teacher=rest.length>1?rest[1]:'';
+                if(teacher.length>8) teacher='';
+                var key=[weekday,start,end,name,weeks,room].join('|');
+                if(seen[key]) return;
+                seen[key]=1;
+                courses.push({name:name,teacher:teacher,room:room,weekday:weekday,
+                              start:start,end:end,weeks:weeks});
+              }
+              docsOf(document,[]).forEach(function(doc){
+                doc.querySelectorAll('table').forEach(function(table){
+                  var grid=[];
+                  var trs=table.querySelectorAll('tr');
+                  for(var r=0;r<trs.length;r++){
+                    grid[r]=grid[r]||[];
+                    var cells=trs[r].cells||[];
+                    var rowTexts=[];
+                    var c=0;
+                    for(var i=0;i<cells.length;i++){
+                      while(grid[r][c]) c++;
+                      var cell=cells[i];
+                      var rs=cell.rowSpan||1, cs=cell.colSpan||1;
+                      for(var dr=0;dr<rs;dr++){
+                        grid[r+dr]=grid[r+dr]||[];
+                        for(var dc=0;dc<cs;dc++)
+                          grid[r+dr][c+dc]={el:cell,origin:(dr===0&&dc===0),rs:rs};
+                      }
+                      rowTexts.push(txt(cell).trim().replace(/\s+/g,' '));
+                      c+=cs;
+                    }
+                    if(rowTexts.join('').length>0) rows.push(rowTexts);
+                  }
+                  var headerRow=-1, colWeekday={}, best=0;
+                  for(var r2=0;r2<grid.length;r2++){
+                    var map={}, cnt=0;
+                    for(var c2=0;c2<(grid[r2]||[]).length;c2++){
+                      var e=grid[r2][c2];
+                      if(e&&e.origin){
+                        var w=weekdayOf(txt(e.el));
+                        if(w){ map[c2]=w; cnt++; }
+                      }
+                    }
+                    if(cnt>best){ best=cnt; headerRow=r2; colWeekday=map; }
+                  }
+                  if(best<3) return;
+                  var minCol=Math.min.apply(null,Object.keys(colWeekday).map(Number));
+                  for(var r3=headerRow+1;r3<grid.length;r3++){
+                    var rowSection=0;
+                    for(var c3=0;c3<minCol;c3++){
+                      var he=grid[r3]&&grid[r3][c3];
+                      if(he){
+                        var hm=txt(he.el).trim().match(/^(\d{1,2})(?:\s*[-~至]\s*\d{1,2})?$/);
+                        if(hm) rowSection=parseInt(hm[1]);
+                      }
+                    }
+                    Object.keys(colWeekday).forEach(function(colKey){
+                      var col=Number(colKey);
+                      var entry=grid[r3]&&grid[r3][col];
+                      if(!entry||!entry.origin) return;
+                      var cell=entry.el;
+                      var blocks=[];
+                      cell.querySelectorAll('div').forEach(function(d){
+                        var t=txt(d);
+                        if(!/节|周/.test(t)||!/\d/.test(t)) return;
+                        var inner=false;
+                        d.querySelectorAll('div').forEach(function(sub){
+                          if(/节|周/.test(txt(sub))) inner=true;
+                        });
+                        if(!inner) blocks.push(t);
+                      });
+                      if(blocks.length===0) blocks=[txt(cell)];
+                      blocks.forEach(function(b){
+                        b.split(/-{3,}|—{2,}/).forEach(function(part){
+                          parseBlock(part,colWeekday[col],rowSection,entry.rs);
+                        });
+                      });
+                    });
+                  }
+                });
               });
-              });
-              UnnBridge.onRows(JSON.stringify(rows), document.title, location.href);
+              UnnBridge.onGrab(JSON.stringify({courses:courses,rows:rows}),
+                               document.title, location.href);
             })();
         """.trimIndent()
         web.evaluateJavascript(js, null)
@@ -250,16 +366,38 @@ class WebLoginActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun onRows(json: String, title: String, url: String) {
+        fun onGrab(json: String, title: String, url: String) {
             runOnUiThread {
                 try {
-                    val arr = JSONArray(json)
+                    val root = JSONObject(json)
                     val courses = mutableListOf<Course>()
+                    val carr = root.optJSONArray("courses") ?: JSONArray()
+                    for (i in 0 until carr.length()) {
+                        val o = carr.getJSONObject(i)
+                        val name = o.optString("name").trim()
+                        val weekday = o.optInt("weekday")
+                        val start = o.optInt("start")
+                        if (name.isEmpty() || weekday !in 1..7 || start <= 0) continue
+                        courses.add(
+                            Course(
+                                name = name,
+                                teacher = o.optString("teacher").trim(),
+                                room = o.optString("room").trim(),
+                                weekday = weekday,
+                                startSection = start,
+                                endSection = o.optInt("end", start).coerceAtLeast(start),
+                                weeks = o.optString("weeks").trim(),
+                                source = "sync"
+                            )
+                        )
+                    }
                     val grades = mutableListOf<Grade>()
-                    for (i in 0 until arr.length()) {
-                        val row = arr.getJSONArray(i)
+                    val rarr = root.optJSONArray("rows") ?: JSONArray()
+                    for (i in 0 until rarr.length()) {
+                        val row = rarr.getJSONArray(i)
                         val cells = (0 until row.length()).map { row.optString(it) }
-                        parseCourse(cells)?.let { courses.add(it) }
+                        // 列表视图兜底：网格没解析到时才按行识别
+                        if (courses.isEmpty()) parseCourse(cells)?.let { courses.add(it) }
                         parseGrade(cells)?.let { grades.add(it) }
                     }
                     if (courses.isEmpty() && grades.isEmpty()) {
@@ -322,6 +460,7 @@ class WebLoginActivity : Activity() {
     /** 识别一行成绩：含数字分数且有课程名。 */
     private fun parseGrade(cells: List<String>): Grade? {
         if (cells.size < 3) return null
+        if (cells.any { it.contains("星期") || it.contains("节次") || it.contains("时间段") }) return null
         val score = cells.firstOrNull { Regex("""\d{1,3}(\.\d+)?""").matches(it) } ?: return null
         val name = cells.firstOrNull { it.length in 2..30 && it.any { ch -> ch in '一'..'鿿' } }
             ?: return null
