@@ -40,10 +40,10 @@ import java.util.Locale
 class WebLoginActivity : Activity() {
 
     companion object {
-        private const val JW_LOGIN = "https://jw.unn.edu.cn/jwglxt/xtgl/login_slogin.html"
+        private const val JW_LOGIN = "https://jw.unn.edu.cn/xtgl/login_slogin.html"
         private const val EHALL = "https://ehall.unn.edu.cn/"
         // 正方个人课表页（顶层打开，避开一网通办跨域 iframe 抓不到表格的问题）
-        private const val JW_KB = "https://jw.unn.edu.cn/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
+        private const val JW_KB = "https://jw.unn.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
     }
 
     private lateinit var web: WebView
@@ -325,7 +325,15 @@ class WebLoginActivity : Activity() {
             });
             return out;
             }
-            function txt(el){ return ((el.innerText||el.textContent||'')+'').replace(/ /g,' ');}
+            function txt(el){
+            // 不能用 innerText：窄列视觉换行会把课程名切碎（【调】单独一行、名字断成几行）
+            try{
+            var c=el.cloneNode(true);
+            c.querySelectorAll('br').forEach(function(b){ b.replaceWith(document.createTextNode('\n'));});
+            c.querySelectorAll('p,div,li,tr').forEach(function(b){ b.appendChild(document.createTextNode('\n'));});
+            return (c.textContent||'').replace(/\u00a0/g,' ');
+            }catch(e){ return ((el.textContent||'')+'').replace(/\u00a0/g,' ');}
+            }
             function lines(s){
             return s.split(/\n+/).map(function(x){
             return x.replace(/[-]/g,'').trim().replace(/\s+/g,' ');
@@ -360,25 +368,28 @@ class WebLoginActivity : Activity() {
             var ls=lines(text);
             if(ls.length===0) return null;
             var joined=ls.join(' ');
+            var compact=joined.replace(/\s+/g,'');
             var weeks='';
-            var wm=joined.match(/周数\s*[:：]\s*([0-9][0-9,\-，、\s]*周(?:\s*[（(][单双][)）])?(?:\s*[,，、]\s*[0-9][0-9\-]*\s*周(?:\s*[（(][单双][)）])?)*)/);
-            if(wm) weeks=wm[1].replace(/\s+/g,'');
+            var wm=compact.match(/周数[:：]([0-9][0-9,\-，、]*周(?:[（(][单双][)）])?(?:[,，、][0-9][0-9\-]*周(?:[（(][单双][)）])?)*)/);
+            if(wm) weeks=wm[1];
             else{
-            var wm2=joined.match(/(?:第)?(\d+(?:\s*[-,，、]\s*\d+)*\s*周(?:\s*[,，、]\s*\d+(?:\s*-\s*\d+)?\s*周)*)(\s*[（(][单双][)）])?/);
-            if(wm2) weeks=wm2[1].replace(/\s/g,'')+(wm2[2]?wm2[2].replace(/\s/g,''):'');
+            var wm2=compact.match(/(?:第)?(\d+(?:[-,，、]\d+)*周(?:[,，、]\d+(?:-\d+)?周)*)([（(][单双][)）])?/);
+            if(wm2) weeks=wm2[1]+(wm2[2]||'');
             }
             var room='',teacher='';
-            var rm=joined.match(/上课地点\s*[:：]\s*(.+?)(?=\s*(?:教师|教学班|校区|上课时间|周数)\s*[:：]|$)/);
-            if(rm) room=rm[1].trim();
-            var tm=joined.match(/教师\s*[:：]\s*(.+?)(?=\s*(?:教学班|校区|上课地点|周数)\s*[:：]|$)/);
-            if(tm) teacher=tm[1].trim();
+            var rm=compact.match(/上课地点[:：](.+?)(?=(?:教师|教学班|校区|上课时间|周数)[:：]|$)/);
+            if(rm) room=rm[1];
+            var tm=compact.match(/教师[:：](.+?)(?=(?:教学班|校区|上课地点|周数)[:：]|$)/);
+            if(tm) teacher=tm[1];
             var name='';
-            if(/周数\s*[:：]/.test(joined)){
-            var before=joined.split(/周数\s*[:：]/)[0].trim();
-            var parts=before.split(/(?:上课地点|教师|教学班|校区)\s*[:：][^]*/);
-            name=parts[parts.length-1].trim();
+            if(/周数[:：]/.test(compact)){
+            var before=compact.split(/周数[:：]/)[0];
+            var parts=before.split(/(?:上课地点|教师|教学班|校区)[:：][^]*/);
+            name=parts[parts.length-1];
             }else{
-            name=ls[0];
+            // 网格视图：课程名在「(1-2节)第8周」标记之前，整段取（名字可能被切成多行）
+            var cut=compact.search(/[（(]?\d+[-~至]\d+节|第\d+节|第?\d+(?:[-,，、]\d+)*周/);
+            name=cut>0?compact.substring(0,cut):ls[0];
             if(!room||!teacher){
             var secLine=-1;
             for(var i=0;i<ls.length;i++){
@@ -390,13 +401,13 @@ class WebLoginActivity : Activity() {
             if(!teacher&&rest.length>1&&rest[1].length<=8) teacher=rest[1];
             }
             }
-            return {name:name,weeks:weeks,room:room,teacher:teacher,joined:joined};
+            return {name:name,weeks:weeks,room:room,teacher:teacher,joined:joined,compact:compact};
             }
             function parseBlock(text,weekday,rowSection,rowspan){
             var info=parseInfo(text);
             if(!info) return;
-            var sec=info.joined.match(/(\d+)\s*[-~至]\s*(\d+)\s*节/) ||
-            info.joined.match(/第\s*(\d+)\s*节/);
+            var sec=info.compact.match(/(\d+)[-~至](\d+)节/) ||
+            info.compact.match(/第(\d+)节/);
             if(!sec&&!info.weeks) return;
             var start=sec?parseInt(sec[1]):rowSection;
             var end=sec&&sec[2]?parseInt(sec[2]):start+Math.max(1,rowspan||1)-1;
@@ -578,19 +589,30 @@ class WebLoginActivity : Activity() {
             // 开源正方适配实测：个人课表数据接口 cxXsgrkb，gnmkdm 多为 N2151
             var pageCourses=courses, pageSeen=seen;
             var attempts=[];
-            termCombos().forEach(function(c){
-              attempts.push({url:'/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151',combo:c});
+            var dir=location.pathname.replace(/[^\/]*$/,'');
+            var bases=[];
+            [dir,'/kbcx/','/jwglxt/kbcx/'].forEach(function(b){
+              if(b&&bases.indexOf(b)<0) bases.push(b);
             });
-            var first=attempts[0].combo;
-            attempts.push({url:'/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',combo:first});
-            attempts.push({url:'/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N253508',combo:first});
+            var combos=termCombos();
+            combos.forEach(function(c){
+              bases.forEach(function(b){
+                attempts.push({url:b+'xskbcx_cxXsgrkb.html?gnmkdm=N2151',combo:c});
+              });
+            });
+            var first=combos[0];
+            bases.forEach(function(b){
+              attempts.push({url:b+'xskbcx_cxXsKb.html?gnmkdm=N2151',combo:first});
+            });
+            bases.forEach(function(b){
+              attempts.push({url:b+'xskbcx_cxXsgrkb.html?gnmkdm=N253508',combo:first});
+            });
             function tryApi(i){
               if(i>=attempts.length){ courses=pageCourses; seen=pageSeen; send(); return; }
               var at=attempts[i];
               var body='xnm='+encodeURIComponent(at.combo.xnm)+'&xqm='+encodeURIComponent(at.combo.xqm)+
                 '&kzlx=ck&xsdm=&kclbdm=&kclxdm=';
-              var label=at.url.split('?')[0].split('/').pop()+'?'+at.url.split('?')[1]+
-                ' xnm='+at.combo.xnm+' xqm='+at.combo.xqm;
+              var label=at.url+' xnm='+at.combo.xnm+' xqm='+at.combo.xqm;
               fetch(at.url,{method:'POST',credentials:'include',
                 headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
                 'X-Requested-With':'XMLHttpRequest'},body:body})

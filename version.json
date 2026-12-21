@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复课表导入：学年学期参数归一化、接口失败不覆盖页面解析、诊断弹窗可复制。", "versionCode": 13, "versionName": "1.4.7"}
+{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复课表导入：接口按学校根路径/kbcx/推导（原/jwglxt/前缀返回901），页面解析改逻辑文本不再被窄列换行切碎。", "versionCode": 14, "versionName": "1.4.8"}

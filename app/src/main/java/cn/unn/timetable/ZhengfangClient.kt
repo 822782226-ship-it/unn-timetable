@@ -12,7 +12,7 @@ import java.util.Calendar
 import javax.crypto.Cipher
 
 /**
- * 南宁学院正方教务系统（jw.unn.edu.cn / jwglxt）同步客户端。
+ * 南宁学院正方教务系统（jw.unn.edu.cn，部署在根路径）同步客户端。
  *
  * 原理与 NewClass 等开源校园 App 相同：App 在本机直连学校教务，
  * 用学校下发的 RSA 公钥加密密码后登录，再调用教务的课表/成绩/考试接口。
@@ -54,14 +54,14 @@ class ZhengfangClient(
     }
 
     private fun login(studentId: String, password: String) {
-        val loginPage = request("GET", "/jwglxt/xtgl/login_slogin.html")
+        val loginPage = request("GET", "/xtgl/login_slogin.html")
         val csrf = Regex("""name="csrftoken"[^>]*value="([^"]+)"""")
             .find(loginPage)?.groupValues?.get(1)
             ?: Regex("""value="([^"]+)"[^>]*name="csrftoken"""")
                 .find(loginPage)?.groupValues?.get(1)
             ?: throw IllegalStateException("没拿到登录令牌，教务系统可能改版或需要从一网通办登录")
 
-        val keyJson = JSONObject(request("GET", "/jwglxt/xtgl/login_getPublicKey.html"))
+        val keyJson = JSONObject(request("GET", "/xtgl/login_getPublicKey.html"))
         val modulus = keyJson.optString("modulus")
         val exponent = keyJson.optString("exponent")
         if (modulus.isEmpty() || exponent.isEmpty()) {
@@ -75,7 +75,7 @@ class ZhengfangClient(
             "yhm" to studentId,
             "mm" to encrypted
         )
-        val result = request("POST", "/jwglxt/xtgl/login_slogin.html", body)
+        val result = request("POST", "/xtgl/login_slogin.html", body)
         if (result.contains("用户名或密码") || result.contains("密码错误")) {
             throw IllegalStateException("学号或密码不正确")
         }
@@ -92,7 +92,7 @@ class ZhengfangClient(
         val body = form("xnm" to xnm, "xqm" to xqm, "kzlx" to "ck")
         val text = request(
             "POST",
-            "/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151&su=$studentId",
+            "/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151&su=$studentId",
             body
         )
         val json = JSONObject(text)
@@ -129,7 +129,7 @@ class ZhengfangClient(
         )
         val text = request(
             "POST",
-            "/jwglxt/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005",
+            "/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005",
             body
         )
         val items = JSONObject(text).optJSONArray("items") ?: return emptyList()
@@ -156,7 +156,7 @@ class ZhengfangClient(
         )
         val text = request(
             "POST",
-            "/jwglxt/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105",
+            "/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105",
             body
         )
         val items = JSONObject(text).optJSONArray("items") ?: return emptyList()
@@ -221,7 +221,7 @@ class ZhengfangClient(
             val nextPath = when {
                 location.startsWith("http") -> location.removePrefix(baseUrl)
                 location.startsWith("/") -> location
-                else -> "/jwglxt/$location"
+                else -> "/$location"
             }
             return request("GET", nextPath)
         }
