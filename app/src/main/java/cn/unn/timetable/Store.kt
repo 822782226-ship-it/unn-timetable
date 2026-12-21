@@ -24,6 +24,12 @@ class Store(context: Context) {
         get() = prefs.getString("student_id", "") ?: ""
         set(v) = prefs.edit().putString("student_id", v).apply()
 
+    /** 用户从微信复制粘贴的学校水电/一卡通链接，只存本机，App 内打开用。 */
+    fun schoolLink(platform: String): String =
+        prefs.getString("school_link_$platform", "") ?: ""
+    fun setSchoolLink(platform: String, v: String) =
+        prefs.edit().putString("school_link_$platform", v).apply()
+
     var currentWeek: Int
         get() = prefs.getInt("current_week", 1)
         set(v) = prefs.edit().putInt("current_week", v).apply()

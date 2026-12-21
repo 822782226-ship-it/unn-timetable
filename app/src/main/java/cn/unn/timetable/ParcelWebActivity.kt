@@ -20,6 +20,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.EditText
 import org.json.JSONTokener
 
 /**
@@ -39,10 +40,13 @@ class ParcelWebActivity : Activity() {
     private var mode = "parcel" // parcel 包裹 / identity 官方身份码
     private var desktop = false
     private var schoolFailureShown = false
+    private var schoolEntry = "direct" // direct 直达 / ehall 一网通办 / link 粘贴链接
+    private var ehallAutoClicked = false
+    private var lastSchoolError = ""
 
     // 学校一卡通/ISIMS 在微信里靠公众号授权免密进入，普通 WebView 打开
     // 会报 ERR_HTTP_RESPONSE_CODE_FAILURE 或只剩空白页。先用微信内置
-    // 浏览器标识（UA + X-Requested-With）尝试；仍被拦时提示去微信公众号，
+    // 浏览器标识（UA + X-Requested-With）尝试；仍被拦时换一网通办/粘贴链接等 App 内入口，
     // 微信的登录态 App 拿不到，不能承诺在 App 内直接打开。
     private val wechatUserAgent =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230805.001; wv) " +
@@ -64,7 +68,7 @@ class ParcelWebActivity : Activity() {
             "last-mile-fe/end-collect-platform/identity-code"
     }
 
-    /** 学校站点（宿舍电量 / 一卡通）：没有取件码提取和二维码登录，改刷新/去微信打开。 */
+    /** 学校站点（宿舍电量 / 一卡通）：没有取件码提取和二维码登录，改刷新/一网通办。 */
     private val isSchool: Boolean get() = platform == "electric" || platform == "card"
 
     private fun mobileUrl(): String = if (mode == "identity") identityUrl() else when (platform) {
@@ -136,9 +140,10 @@ class ParcelWebActivity : Activity() {
         if (isSchool) {
             barButton("刷新", 0.9f) {
                 schoolFailureShown = false
-                loadSchool(web.url ?: mobileUrl())
+                if (schoolEntry == "ehall") web.reload()
+                else loadSchool(web.url ?: mobileUrl())
             }
-            barButton("去微信打开", 1.1f) { showWeChatGuide() }
+            barButton("一网通办", 1.1f) { openEhall() }
         } else {
             barButton("二维码登录", 1.1f) {
                 desktop = true
@@ -155,6 +160,24 @@ class ParcelWebActivity : Activity() {
         }
         root.addView(bar)
 
+        if (isSchool) {
+            val entryBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(10), 0, dp(10), dp(8))
+            }
+            fun entryButton(label: String, action: () -> Unit) {
+                entryBar.addView(Button(this).apply {
+                    text = label; isAllCaps = false; textSize = 14f
+                    layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+                        .apply { setMargins(dp(2), 0, dp(2), 0) }
+                    setOnClickListener { action() }
+                })
+            }
+            entryButton("直达") { openDirect() }
+            entryButton("一网通办登录") { openEhall() }
+            entryButton("粘贴微信链接") { showPasteLink() }
+            root.addView(entryBar)
+        }
         if (!isSchool) {
             val actionBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -173,12 +196,13 @@ class ParcelWebActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             text = if (platform == "electric")
-                "已用微信浏览器标识打开学校 ISIMS 水电系统，点「用量记录」看宿舍电量实时用量和余额，" +
-                    "充值前确认绑定房间无误。App 不保存账号密码；" +
-                    "若仍打不开或空白，说明学校只认微信授权，点右上「去微信打开」从公众号进入。"
+                "就在 App 里看：先用微信浏览器标识直达学校 ISIMS 水电系统，点「用量记录」看宿舍电量。" +
+                    "直达被拦就点「一网通办登录」扫码登录，登录后自动找水电应用进入；" +
+                    "还不行就在微信里复制该页链接，回来点「粘贴微信链接」在 App 内打开。充值前确认绑定房间无误。"
             else if (platform == "card")
-                "已用微信浏览器标识打开学校一卡通，查看消费码、余额和水电费缴费。" +
-                    "App 不保存账号密码；若仍打不开或空白，说明学校只认微信授权，点右上「去微信打开」从公众号进入。"
+                "就在 App 里看：先用微信浏览器标识直达学校一卡通。" +
+                    "直达被拦就点「一网通办登录」扫码登录，登录后自动找一卡通应用进入；" +
+                    "还不行就在微信里复制该页链接，回来点「粘贴微信链接」在 App 内打开。"
             else if (mode == "identity" && platform == "sf")
                 "顺丰网页版无独立身份码，这里打开顺丰官方登录/查件页，自己登录查看包裹，App 不保存账号密码。"
             else if (mode == "identity")
@@ -194,8 +218,13 @@ class ParcelWebActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.loadWithOverviewMode = true
+            settings.loadWithOverviewMode = !isSchool
             settings.useWideViewPort = true
+            if (isSchool) {
+                settings.setSupportZoom(true)
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+            }
             // 学校一卡通/水电页可能混排 http 资源，不拦
             if (isSchool) settings.mixedContentMode =
                 android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
@@ -221,6 +250,7 @@ class ParcelWebActivity : Activity() {
                         view.loadUrl(mobileUrl())
                     } else if (isSchool && request.isForMainFrame) {
                         // 如一卡通的 ERR_HTTP_RESPONSE_CODE_FAILURE
+                        lastSchoolError = "错误码 ${error.errorCode} ${error.description ?: ""}"
                         showSchoolFailure()
                     }
                 }
@@ -231,14 +261,16 @@ class ParcelWebActivity : Activity() {
                 ) {
                     if (isSchool && request.isForMainFrame &&
                         errorResponse.statusCode >= 400) {
+                        lastSchoolError = "HTTP ${errorResponse.statusCode}"
                         showSchoolFailure()
                     }
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!isSchool) return
+                    if (schoolEntry == "ehall") { tryAutoOpenFromEhall(view, url); return }
                     // ISIMS 被拦时页面能加载完但几乎空白（只剩校名），
-                    // 等页面渲染一会儿再查正文，太短就提示去微信公众号。
+                    // 等页面渲染一会儿再查正文，太短就提示换 App 内入口。
                     view.postDelayed({
                         if (isFinishing || schoolFailureShown) return@postDelayed
                         view.evaluateJavascript(
@@ -263,7 +295,12 @@ class ParcelWebActivity : Activity() {
         applyUserAgent()
         root.addView(web)
         setContentView(root)
-        if (isSchool) loadSchool(mobileUrl()) else web.loadUrl(mobileUrl())
+        if (isSchool) {
+            val saved = store.schoolLink(platform)
+            if (saved.startsWith("http")) {
+                schoolEntry = "link"; loadSchool(saved)
+            } else loadSchool(mobileUrl())
+        } else web.loadUrl(mobileUrl())
     }
 
     /** 返回 true 表示已拦截（非 http/https 不交给 WebView 加载）。 */
@@ -272,7 +309,7 @@ class ParcelWebActivity : Activity() {
         val scheme = Uri.parse(url).scheme?.lowercase()
         if (scheme == "http" || scheme == "https" || scheme == "about" ||
             scheme == "data" || scheme == "blob" || scheme == "javascript") return false
-        if (scheme == "weixin") { openWeChat(); return true }
+        if (scheme == "weixin") { toast("留在 App 内打开，不跳微信"); return true }
         // intent:// 带 fallback 时优先回网页版，避免跳走后回不来
         if (scheme == "intent") {
             val fallback = try {
@@ -301,52 +338,116 @@ class ParcelWebActivity : Activity() {
         web.loadUrl(url, mapOf("X-Requested-With" to "com.tencent.mm"))
     }
 
-    private fun openWeChat() {
-        val launch = packageManager.getLaunchIntentForPackage("com.tencent.mm")
-        try {
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(launch)
-            } else {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("weixin://")))
-            }
-            toast("打开微信后搜学校公众号，从一卡通/水电费缴费进入")
-        } catch (e: Exception) {
-            toast("没找到微信，请手动打开微信进学校公众号")
-        }
+    /** 直达：微信 UA 打开学校水电/一卡通根入口。 */
+    private fun openDirect() {
+        schoolEntry = "direct"; schoolFailureShown = false; lastSchoolError = ""
+        applyUserAgent(); loadSchool(mobileUrl())
     }
 
-    private fun showWeChatGuide() {
+    /**
+     * 一网通办入口：桌面 UA 打开 ehall（和教务扫码登录同一套），
+     * 用户扫码登录后，自动在门户里找水电/一卡通应用点进去，
+     * 学校单点登录带票据进子系统，全程在 App 内，不跳微信。
+     */
+    private fun openEhall() {
+        schoolEntry = "ehall"; schoolFailureShown = false
+        ehallAutoClicked = false; lastSchoolError = ""
+        applyUserAgent()
+        web.loadUrl("https://ehall.unn.edu.cn/")
+        toast("扫码登录一网通办，登录后自动找" +
+            if (platform == "electric") "水电应用" else "一卡通应用")
+    }
+
+    /** ehall 登录完成（页面出现应用且不在登录页）后，自动点水电/一卡通应用。 */
+    private fun tryAutoOpenFromEhall(view: WebView, url: String?) {
+        if (ehallAutoClicked) return
+        val u = url ?: ""
+        if (!u.contains("ehall.unn.edu.cn")) return
+        val keywords = if (platform == "electric")
+            "'水电费','宿舍电量','水电','电费','用量'"
+        else "'一卡通','校园卡','水电费','消费码'"
+        view.postDelayed({
+            if (isFinishing || ehallAutoClicked || schoolEntry != "ehall") return@postDelayed
+            view.evaluateJavascript(
+                "(function(){var t=document.body?document.body.innerText:'';" +
+                "if(t.indexOf('微信扫码登录')>=0&&t.indexOf('退出')<0)return 'login';" +
+                "var kws=[$keywords];var els=document.querySelectorAll('a,button,div,span,li');" +
+                "var best=null,bestLen=999;" +
+                "for(var i=0;i<els.length;i++){var x=(els[i].innerText||'').trim();" +
+                "if(!x||x.length>20)continue;" +
+                "for(var j=0;j<kws.length;j++){if(x.indexOf(kws[j])>=0&&x.length<bestLen)" +
+                "{best=els[i];bestLen=x.length;break;}}}" +
+                "if(best){best.click();return 'clicked:'+(best.innerText||'').trim();}" +
+                "return 'notfound';})()"
+            ) { raw ->
+                val r = try {
+                    JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                } catch (e: Exception) { "" }
+                if (r.startsWith("clicked")) {
+                    ehallAutoClicked = true
+                    // 进子系统后切回微信 UA，后续页面按微信端渲染
+                    schoolEntry = "direct"; applyUserAgent()
+                    toast("已进入${r.removePrefix("clicked:")}，在 App 里看")
+                }
+            }
+        }, 2000)
+    }
+
+    /** 粘贴微信里复制的页面链接，在 App 内用微信 UA 打开并记住（只存本机）。 */
+    private fun showPasteLink() {
+        val input = EditText(this).apply {
+            hint = "粘贴在微信里复制的链接"
+            setText(store.schoolLink(platform))
+            setSelection(text.length)
+        }
         AlertDialog.Builder(this)
-            .setTitle("去微信公众号打开")
-            .setMessage("学校一卡通/水电系统在微信里靠公众号授权免密进入，" +
-                "App 拿不到微信的登录状态。点「打开微信」，搜索学校公众号，" +
-                "从一卡通或水电费缴费入口进入，就能看宿舍电量用量记录和余额。")
-            .setPositiveButton("打开微信") { _, _ -> openWeChat() }
-            .setNegativeButton("留在此页", null)
+            .setTitle("粘贴微信链接")
+            .setMessage("在微信打开" +
+                (if (platform == "electric") "水电用量" else "一卡通") +
+                "页面，点右上角「···」→「复制链接」，回来粘贴到这里，" +
+                "之后就在 App 里打开，链接只存在你手机上。")
+            .setView(input)
+            .setPositiveButton("在 App 内打开") { _, _ ->
+                val link = input.text.toString().trim()
+                if (!link.startsWith("http")) {
+                    toast("链接不对，要以 http 开头")
+                } else {
+                    store.setSchoolLink(platform, link)
+                    schoolEntry = "link"; schoolFailureShown = false
+                    applyUserAgent(); loadSchool(link)
+                }
+            }
+            .setNegativeButton("取消", null)
             .show()
     }
 
-    /** 微信 UA 也被拦（报错/空白）时的兜底：提示跳微信公众号，不让用户对着错误页。 */
+    /** 直达被拦（报错/空白）时的兜底：换 App 内其他入口，不跳微信。 */
     private fun showSchoolFailure() {
         if (!isSchool || schoolFailureShown || isFinishing) return
+        if (schoolEntry == "ehall") return
         schoolFailureShown = true
+        val where = try {
+            val uri = Uri.parse(web.url ?: mobileUrl())
+            "${uri.host ?: ""}${uri.path ?: ""}"
+        } catch (e: Exception) { "" }
         AlertDialog.Builder(this)
-            .setTitle("学校系统没打开")
-            .setMessage("已经用微信浏览器标识尝试了，还是被学校拦下——" +
-                "一卡通/水电系统只认微信公众号授权，App 内打不开。" +
-                "点「打开微信」，搜索学校公众号，从一卡通或水电费缴费入口进入看用量。")
-            .setPositiveButton("打开微信") { _, _ -> openWeChat() }
-            .setNeutralButton("重新尝试") { _, _ ->
-                schoolFailureShown = false
-                loadSchool(mobileUrl())
-            }
+            .setTitle("直达被学校拦下了")
+            .setMessage("已用微信浏览器标识直达，还是没打开" +
+                (if (lastSchoolError.isNotBlank()) "（$lastSchoolError，$where）" else "") +
+                "。换 App 内入口：一网通办扫码登录后自动进" +
+                (if (platform == "electric") "水电应用" else "一卡通应用") +
+                "；或粘贴微信里复制的链接在 App 内打开。都不用跳微信。")
+            .setPositiveButton("一网通办登录") { _, _ -> openEhall() }
+            .setNeutralButton("粘贴微信链接") { _, _ -> showPasteLink() }
             .setNegativeButton("留在此页", null)
             .show()
     }
 
     private fun applyUserAgent() {
-        web.settings.userAgentString = if (isSchool) wechatUserAgent
+        web.settings.userAgentString = if (isSchool && schoolEntry == "ehall")
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        else if (isSchool) wechatUserAgent
         else if (desktop)
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"

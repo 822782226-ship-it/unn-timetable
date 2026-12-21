@@ -1,1 +1,1 @@
-{"apkUrl":"https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk","notes":"宿舍电量/一卡通改用微信浏览器标识打开学校系统；仍被拦（报错或空白）时弹窗提示去微信公众号，并可一键打开微信。","versionCode":25,"versionName":"1.6.7"}
+{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "宿舍电量/一卡通就在 App 里看：微信标识直达；被拦时一网通办扫码登录自动进水电/一卡通应用，或粘贴微信复制的链接在 App 内打开，不跳微信。", "versionCode": 26, "versionName": "1.6.8"}
