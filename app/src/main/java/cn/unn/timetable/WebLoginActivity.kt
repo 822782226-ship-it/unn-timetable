@@ -620,18 +620,26 @@ class WebLoginActivity : Activity() {
                         autoMode = false
                         return@runOnUiThread
                     }
-                    if (courses.isNotEmpty()) {
-                        val manual = store.loadCourses().filter { it.source == "manual" }
-                        store.saveCourses(courses + manual)
-                    }
-                    if (grades.isNotEmpty()) store.saveGrades(grades)
-                    store.lastSync = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date())
-                    Toast.makeText(
-                        this@WebLoginActivity,
-                        "导入成功：${courses.size} 门课，${grades.size} 条成绩",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    finish()
+                    // 导入预览确认（学 Sleepy：抓取 -> 预览 -> 导入），防抓错覆盖
+                    val preview = courses.take(10).joinToString("\n") {
+                        "周${"一二三四五六日"[it.weekday - 1]} ${it.startSection}-${it.endSection}节 ${it.name}"
+                    } + if (courses.size > 10) "\n…共 ${courses.size} 门" else ""
+                    android.app.AlertDialog.Builder(this@WebLoginActivity)
+                        .setTitle("导入预览：${courses.size} 门课")
+                        .setMessage(preview.ifEmpty { "${grades.size} 条成绩" })
+                        .setPositiveButton("确认导入") { _, _ ->
+                            if (courses.isNotEmpty()) {
+                                val manual = store.loadCourses().filter { it.source == "manual" }
+                                store.saveCourses(courses + manual)
+                            }
+                            if (grades.isNotEmpty()) store.saveGrades(grades)
+                            store.lastSync = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date())
+                            Toast.makeText(this@WebLoginActivity,
+                                "导入成功：${courses.size} 门课", Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
                 } catch (e: Exception) {
                     Toast.makeText(this@WebLoginActivity, "导入失败：${e.message}", Toast.LENGTH_LONG).show()
                 }

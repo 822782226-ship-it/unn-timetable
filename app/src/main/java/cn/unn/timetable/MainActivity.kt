@@ -187,6 +187,17 @@ class MainActivity : Activity() {
         c.addView(text(meta.joinToString(" · "), 13f, Color.parseColor("#5C574C")).apply {
             setPadding(0, dp(4), 0, 0)
         })
+        c.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(course.name)
+                .setMessage(
+                    "${weekdayName(course.weekday)} 第${course.startSection}-${course.endSection}节" +
+                    (if (course.weeks.isNotEmpty()) "\n周次：${course.weeks}" else "") +
+                    (if (course.room.isNotEmpty()) "\n教室：${course.room}" else "") +
+                    (if (course.teacher.isNotEmpty()) "\n教师：${course.teacher}" else "")
+                )
+                .setPositiveButton("知道了", null).show()
+        }
         c.setOnLongClickListener {
             AlertDialog.Builder(this)
                 .setTitle(course.name)
@@ -208,11 +219,11 @@ class MainActivity : Activity() {
     private fun renderToday() {
         val dateStr = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date())
         titleView.text = "今日课表"
-        subtitleView.text = "$dateStr · 第${store.currentWeek}周" +
+        subtitleView.text = "$dateStr · 第${store.computedWeek()}周" +
             if (store.lastSync.isNotEmpty()) " · 上次同步 ${store.lastSync}" else ""
         val wd = todayWeekday()
         val courses = store.loadCourses()
-            .filter { it.weekday == wd && courseInWeek(it, store.currentWeek) }
+            .filter { it.weekday == wd && courseInWeek(it, store.computedWeek()) }
             .sortedBy { it.startSection }
         if (courses.isEmpty()) {
             emptyHint("今天没课 🎉\n还没同步课表的话，去「我的」填学号密码同步，或手动加课。")
@@ -222,7 +233,7 @@ class MainActivity : Activity() {
         // 明日预告
         val tomorrow = if (wd == 7) 1 else wd + 1
         val tCourses = store.loadCourses()
-            .filter { it.weekday == tomorrow && courseInWeek(it, store.currentWeek) }
+            .filter { it.weekday == tomorrow && courseInWeek(it, store.computedWeek()) }
             .sortedBy { it.startSection }
         if (tCourses.isNotEmpty()) {
             content.addView(text("明日预告", 16f, ink, bold = true).apply {
@@ -274,7 +285,7 @@ class MainActivity : Activity() {
         }
         for (wd in 1..7) {
             val dayCourses = all
-                .filter { it.weekday == wd && courseInWeek(it, store.currentWeek) }
+                .filter { it.weekday == wd && courseInWeek(it, store.computedWeek()) }
                 .sortedBy { it.startSection }
             if (dayCourses.isEmpty()) continue
             content.addView(text(
@@ -457,6 +468,37 @@ class MainActivity : Activity() {
         }
         content.addView(addBtn)
 
+        val termBtn = Button(this).apply {
+            text = if (store.termStart.isEmpty()) "设置开学日期（自动算当前周）"
+                   else "开学日期：${store.termStart}（第${store.computedWeek()}周）"
+            isAllCaps = false; textSize = 16f; setTextColor(ink)
+            background = rounded(Color.WHITE, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener {
+                val cal = Calendar.getInstance()
+                android.app.DatePickerDialog(this@MainActivity, { _, y, m, d ->
+                    store.termStart = "%04d-%02d-%02d".format(y, m + 1, d)
+                    toast("已设置，当前第${store.computedWeek()}周")
+                    render()
+                }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
+                    cal.get(Calendar.DAY_OF_MONTH)).show()
+            }
+        }
+        content.addView(termBtn)
+
+        val exportBtn = Button(this).apply {
+            text = "导出课表（ICS 日历）"
+            isAllCaps = false; textSize = 16f; setTextColor(ink)
+            background = rounded(Color.WHITE, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener { exportIcs() }
+        }
+        content.addView(exportBtn)
+
         val updateBtn = Button(this).apply {
             text = "检查更新（当前 v${Updater.currentVersionName(this@MainActivity)}）"
             isAllCaps = false
@@ -498,6 +540,29 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(20), 0, 0)
         })
+    }
+
+    /** 导出 ICS（学 WakeUp 导出日历）：按节次粗略时间生成每周事件，分享出去导入日历。 */
+    private fun exportIcs() {
+        val courses = store.loadCourses()
+        if (courses.isEmpty()) { toast("课表是空的，先导入"); return }
+        val sb = StringBuilder("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//unn-timetable//CN\r\n")
+        val days = listOf("", "MO", "TU", "WE", "TH", "FR", "SA", "SU")
+        courses.forEachIndexed { i, c ->
+            sb.append("BEGIN:VEVENT\r\nUID:unn-$i@unn-timetable\r\n")
+            sb.append("SUMMARY:${c.name}\r\n")
+            if (c.room.isNotEmpty()) sb.append("LOCATION:${c.room}\r\n")
+            sb.append("DESCRIPTION:${c.teacher} ${c.weeks} 第${c.startSection}-${c.endSection}节\r\n")
+            sb.append("RRULE:FREQ=WEEKLY;BYDAY=${days[c.weekday]};COUNT=18\r\n")
+            sb.append("DTSTART:20260907T080000\r\nDTEND:20260907T094000\r\nEND:VEVENT\r\n")
+        }
+        sb.append("END:VCALENDAR\r\n")
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/calendar"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "南院课表.ics")
+            putExtra(android.content.Intent.EXTRA_TEXT, sb.toString())
+        }
+        startActivity(android.content.Intent.createChooser(intent, "导出课表 ICS"))
     }
 
     private fun showAddCourse() {

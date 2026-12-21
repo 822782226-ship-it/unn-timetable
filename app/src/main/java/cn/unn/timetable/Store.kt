@@ -28,6 +28,21 @@ class Store(context: Context) {
         get() = prefs.getInt("current_week", 1)
         set(v) = prefs.edit().putInt("current_week", v).apply()
 
+    /** 开学日期 yyyy-MM-dd（第1周周一），设了就自动算当前周（学 WakeUp 学期设置）。 */
+    var termStart: String
+        get() = prefs.getString("term_start", "") ?: ""
+        set(v) = prefs.edit().putString("term_start", v).apply()
+
+    fun computedWeek(): Int {
+        if (termStart.isEmpty()) return currentWeek
+        return try {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+            val start = fmt.parse(termStart)!!.time
+            val days = (System.currentTimeMillis() - start) / 86400000L
+            (days / 7 + 1).toInt().coerceIn(1, 30)
+        } catch (e: Exception) { currentWeek }
+    }
+
     var lastSync: String
         get() = prefs.getString("last_sync", "") ?: ""
         set(v) = prefs.edit().putString("last_sync", v).apply()
