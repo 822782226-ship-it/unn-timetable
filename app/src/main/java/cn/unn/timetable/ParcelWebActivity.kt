@@ -27,11 +27,19 @@ class ParcelWebActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var store: Store
     private var platform = "taobao"
+    private var mode = "parcel" // parcel 包裹 / identity 官方身份码
     private var desktop = false
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun mobileUrl(): String = when (platform) {
+    // 官方身份码页（用户自己登录出示，App 不保存账号密码）
+    private fun identityUrl(): String = when (platform) {
+        "pinduoduo" -> "https://m.pinduoduo.net/mdkd/package?tab=ID_CODE"
+        else -> "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/" +
+            "last-mile-fe/end-collect-platform/identity-code"
+    }
+
+    private fun mobileUrl(): String = if (mode == "identity") identityUrl() else when (platform) {
         "pinduoduo" -> "https://mobile.yangkeduo.com/orders.html"
         else -> "https://h5.m.taobao.com/awp/mtb/mtb.htm#!/awp/mtb/olist.htm?tabCode=all"
     }
@@ -46,6 +54,7 @@ class ParcelWebActivity : Activity() {
         store = Store(this)
         val theme = Themes.byId(store.themeId)
         platform = intent.getStringExtra("platform") ?: "taobao"
+        mode = intent.getStringExtra("mode") ?: "parcel"
         val name = if (platform == "pinduoduo") "拼多多" else "淘宝"
 
         val root = LinearLayout(this).apply {
@@ -67,7 +76,7 @@ class ParcelWebActivity : Activity() {
         }
         barButton("‹ 返回", 0.8f) { finish() }
         bar.addView(TextView(this).apply {
-            text = "$name 包裹"
+            text = if (mode == "identity") "$name 身份码" else "$name 包裹"
             textSize = 17f
             setTextColor(theme.ink)
             gravity = Gravity.CENTER
@@ -78,7 +87,8 @@ class ParcelWebActivity : Activity() {
             desktop = true
             applyUserAgent()
             web.loadUrl(qrLoginUrl())
-            toast("桌面版官方登录页，用${name}App扫码登录，登录后点「手机版」看包裹")
+            toast("桌面版官方登录页，用${name}App扫码登录，登录后点「手机版」" +
+                if (mode == "identity") "出示身份码" else "看包裹")
         }
         barButton("手机版", 0.9f) {
             desktop = false
@@ -102,7 +112,9 @@ class ParcelWebActivity : Activity() {
         })
         root.addView(actionBar)
         root.addView(TextView(this).apply {
-            text = "在官方页面自己登录，App 不保存你的账号密码。看到取件码后点上面按钮提取，或复制短信回取件页粘贴。"
+            text = if (mode == "identity")
+                "在官方页面自己登录出示身份码，App 不保存你的账号密码。"
+            else "在官方页面自己登录，App 不保存你的账号密码。看到取件码后点上面按钮提取，或复制短信回取件页粘贴。"
             textSize = 12f
             setTextColor(theme.muted)
             setPadding(dp(14), 0, dp(14), dp(8))

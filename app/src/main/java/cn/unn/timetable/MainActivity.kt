@@ -609,8 +609,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) }
         }
-        fun entry(label: String, color: Int, action: () -> Unit) {
-            entryRow.addView(Button(this).apply {
+        fun entry(row: LinearLayout, label: String, color: Int, action: () -> Unit) {
+            row.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 15f
                 setTextColor(Color.WHITE); background = rounded(color, 14)
                 layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
@@ -618,13 +618,27 @@ class MainActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
-        entry("淘宝包裹", Color.parseColor("#FF6A00")) { openParcel("taobao") }
-        entry("拼多多包裹", Color.parseColor("#E02E24")) { openParcel("pinduoduo") }
-        entry("身份码", Color.parseColor("#2B6CB0")) { showIdentityCode() }
+        // 身份码：淘宝/拼多多打开官方身份码页自己登录出示；菜鸟保留本机条形码生成
+        entry(entryRow, "淘宝身份码", Color.parseColor("#FF6A00")) {
+            openParcel("taobao", "identity")
+        }
+        entry(entryRow, "拼多多身份码", Color.parseColor("#E02E24")) {
+            openParcel("pinduoduo", "identity")
+        }
+        entry(entryRow, "菜鸟身份码", Color.parseColor("#2B6CB0")) { showIdentityCode() }
         content.addView(entryRow)
+        val parcelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        entry(parcelRow, "淘宝包裹", Color.parseColor("#FF6A00")) { openParcel("taobao") }
+        entry(parcelRow, "拼多多包裹", Color.parseColor("#E02E24")) { openParcel("pinduoduo") }
+        content.addView(parcelRow)
         content.addView(text(
-            "淘宝/拼多多在官方页面自己登录查看包裹（支持二维码登录），App 不保存账号密码；" +
-                "身份码自己填写后生成条形码大图出示。",
+            "淘宝/拼多多身份码和包裹都在官方页面自己登录出示/查看（支持二维码登录），App 不保存账号密码；" +
+                "菜鸟身份码自己填写后生成条形码大图出示。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         val pc = card(surface)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
@@ -802,9 +816,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openParcel(platform: String) {
+    private fun openParcel(platform: String, mode: String = "parcel") {
         startActivity(android.content.Intent(this, ParcelWebActivity::class.java)
-            .putExtra("platform", platform))
+            .putExtra("platform", platform).putExtra("mode", mode))
     }
 
     /** 生成条形码/二维码位图（ZXing）。 */
