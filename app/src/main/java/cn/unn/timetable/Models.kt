@@ -94,3 +94,30 @@ fun courseInWeek(course: Course, week: Int): Boolean {
     }
     return if (parsedAny) matched else true
 }
+
+/** 从短信/通知文本提取取件码：显式取件码、货架号式编码，并猜取件点/来源。 */
+fun parsePickupCodes(raw: String): List<String> {
+    if (raw.isBlank()) return emptyList()
+    val found = linkedSetOf<String>()
+    val explicit = Regex(
+        """(?:取件码|取货码|提货码|凭取件码|凭码|验证码)[:：\s]*([A-Za-z0-9][A-Za-z0-9\-]{2,14})""")
+    explicit.findAll(raw).forEach { found.add(it.groupValues[1]) }
+    Regex("""\b\d{1,3}-\d{1,3}-\d{3,6}\b""").findAll(raw)
+        .forEach { found.add(it.value) }
+    Regex("""\b[A-Za-z]\d{3,6}\b""").findAll(raw)
+        .forEach { found.add(it.value.uppercase()) }
+    // 过滤手机号、日期等误报
+    val codes = found.filter {
+        it.length in 3..16 && !(it.length == 11 && it.all { ch -> ch.isDigit() })
+    }
+    if (codes.isEmpty()) return emptyList()
+    val pointMatch = Regex(
+        """([^\s，。；:：]{2,14}?(?:驿站|快递柜|丰巢柜|代收点|服务站|快递站))""")
+        .find(raw)?.groupValues?.get(1)
+    val source = listOf("拼多多", "淘宝", "菜鸟", "京东", "顺丰",
+        "中通", "圆通", "韵达", "申通", "极兔", "邮政")
+        .firstOrNull { raw.contains(it) }
+    val suffix = listOfNotNull(pointMatch, source).distinct().joinToString(" · ")
+    return codes.map { if (suffix.isEmpty()) it else "$it · $suffix" }
+}
+

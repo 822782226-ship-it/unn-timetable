@@ -1,0 +1,175 @@
+package cn.unn.timetable
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONTokener
+
+/**
+ * 淘宝 / 拼多多包裹网页入口：打开官方页面，用户自己登录查看包裹和取件码。
+ * App 不索要、不保存账号密码；登录态由 WebView Cookie 保持在本机。
+ * 「提取本页取件码」只读取当前页面文字，用与短信粘贴相同的规则提取。
+ * 「二维码登录」切桌面版官方登录页，用淘宝/拼多多 App 扫码登录。
+ */
+class ParcelWebActivity : Activity() {
+
+    private lateinit var web: WebView
+    private lateinit var store: Store
+    private var platform = "taobao"
+    private var desktop = false
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun mobileUrl(): String = when (platform) {
+        "pinduoduo" -> "https://mobile.yangkeduo.com/orders.html"
+        else -> "https://h5.m.taobao.com/awp/mtb/mtb.htm#!/awp/mtb/olist.htm?tabCode=all"
+    }
+
+    private fun qrLoginUrl(): String = when (platform) {
+        "pinduoduo" -> "https://www.pinduoduo.com/"
+        else -> "https://login.taobao.com/"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = Store(this)
+        platform = intent.getStringExtra("platform") ?: "taobao"
+        val name = if (platform == "pinduoduo") "拼多多" else "淘宝"
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FFF8E7"))
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(6))
+        }
+        fun barButton(label: String, weight: Float = 1f, action: () -> Unit) {
+            bar.addView(Button(this).apply {
+                text = label; isAllCaps = false; textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), weight)
+                    .apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener { action() }
+            })
+        }
+        barButton("‹ 返回", 0.8f) { finish() }
+        bar.addView(TextView(this).apply {
+            text = "$name 包裹"
+            textSize = 17f
+            setTextColor(Color.parseColor("#2B2B2B"))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
+        })
+        barButton("二维码登录", 1.1f) {
+            desktop = true
+            applyUserAgent()
+            web.loadUrl(qrLoginUrl())
+            toast("桌面版官方登录页，用${name}App扫码登录，登录后点「手机版」看包裹")
+        }
+        barButton("手机版", 0.9f) {
+            desktop = false
+            applyUserAgent()
+            web.loadUrl(mobileUrl())
+        }
+        root.addView(bar)
+
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(10), 0, dp(10), dp(8))
+        }
+        actionBar.addView(Button(this).apply {
+            text = "提取本页取件码"
+            isAllCaps = false; textSize = 15f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#FF9F2E"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                .apply { setMargins(dp(2), 0, dp(2), 0) }
+            setOnClickListener { extractFromPage() }
+        })
+        root.addView(actionBar)
+        root.addView(TextView(this).apply {
+            text = "在官方页面自己登录，App 不保存你的账号密码。看到取件码后点上面按钮提取，或复制短信回取件页粘贴。"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8A8578"))
+            setPadding(dp(14), 0, dp(14), dp(8))
+        })
+
+        web = WebView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            webViewClient = WebViewClient()
+            webChromeClient = WebChromeClient()
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        applyUserAgent()
+        root.addView(web)
+        setContentView(root)
+        web.loadUrl(mobileUrl())
+    }
+
+    private fun applyUserAgent() {
+        web.settings.userAgentString = if (desktop)
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+        else null // 手机版用默认 UA
+    }
+
+    private fun extractFromPage() {
+        web.evaluateJavascript(
+            "(function(){return document.body?document.body.innerText:'';})()"
+        ) { raw ->
+            val pageText = try {
+                JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+            } catch (e: Exception) { "" }
+            val extracted = parsePickupCodes(pageText)
+            if (extracted.isEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle("没提取到取件码")
+                    .setMessage("先登录并打开包裹/物流详情页，页面上出现取件码后再点提取。" +
+                        "也可以复制取件短信，回取件页粘贴提取。")
+                    .setPositiveButton("知道了", null).show()
+            } else {
+                val existing = store.pickupCodes.lines().filter { it.isNotBlank() }
+                store.pickupCodes = (extracted + existing).distinct().joinToString("\n")
+                AlertDialog.Builder(this)
+                    .setTitle("已提取 ${extracted.size} 个取件码")
+                    .setMessage(extracted.joinToString("\n"))
+                    .setPositiveButton("回取件页") { _, _ -> finish() }
+                    .setNegativeButton("继续看包裹", null)
+                    .show()
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        CookieManager.getInstance().flush()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::web.isInitialized && web.canGoBack()) web.goBack()
+        else super.onBackPressed()
+    }
+
+    private fun toast(s: String) =
+        Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+}

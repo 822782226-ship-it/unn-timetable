@@ -42,6 +42,10 @@
                 android:resource="@xml/widget_today_info" />
         </receiver>
         <activity
+            android:name=".ParcelWebActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".WebLoginActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

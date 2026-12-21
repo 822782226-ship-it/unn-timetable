@@ -115,6 +115,11 @@ class Store(context: Context) {
         get() = prefs.getString("pickup_points", "") ?: ""
         set(v) = prefs.edit().putString("pickup_points", v).apply()
 
+    /** 菜鸟身份码（用户自己填写，只存本机，可清除）。 */
+    var identityCode: String
+        get() = prefs.getString("identity_code", "") ?: ""
+        set(v) = prefs.edit().putString("identity_code", v).apply()
+
     var lastSync: String
         get() = prefs.getString("last_sync", "") ?: ""
         set(v) = prefs.edit().putString("last_sync", v).apply()

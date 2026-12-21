@@ -2,6 +2,7 @@ package cn.unn.timetable
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -429,12 +431,42 @@ class MainActivity : Activity() {
             "淘宝、拼多多没有开放个人取件码接口，不能直连你的账号自动同步。" +
                 "收到取件短信/通知后复制粘贴进来，App 自动提取取件码和取件点。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
+        // 淘宝/拼多多官方网页入口 + 身份码出示
+        val entryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        fun entry(label: String, color: Int, action: () -> Unit) {
+            entryRow.addView(Button(this).apply {
+                text = label; isAllCaps = false; textSize = 15f
+                setTextColor(Color.WHITE); background = rounded(color, 14)
+                layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
+                    .apply { setMargins(dp(3), 0, dp(3), 0) }
+                setOnClickListener { action() }
+            })
+        }
+        entry("淘宝包裹", Color.parseColor("#FF6A00")) { openParcel("taobao") }
+        entry("拼多多包裹", Color.parseColor("#E02E24")) { openParcel("pinduoduo") }
+        entry("身份码", Color.parseColor("#2B6CB0")) { showIdentityCode() }
+        content.addView(entryRow)
+        content.addView(text(
+            "淘宝/拼多多在官方页面自己登录查看包裹（支持二维码登录），App 不保存账号密码；" +
+                "身份码自己填写后生成条形码大图出示。",
+            12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         val pc = card(Color.WHITE)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
         if (codes.isEmpty()) pc.addView(text("还没有取件码，粘贴短信提取或手动添加", 14f, muted))
         codes.forEach { code ->
-            pc.addView(text(code, 19f, ink, bold = true).apply {
-                setPadding(0, dp(8), 0, 0)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(text(code, 19f, ink, bold = true).apply {
+                setPadding(0, dp(8), 0, dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                         as android.content.ClipboardManager
@@ -446,6 +478,17 @@ class MainActivity : Activity() {
                     toast("已取走删除"); render(); true
                 }
             })
+            row.addView(Button(this).apply {
+                text = "二维码"; isAllCaps = false; textSize = 13f
+                setTextColor(ink); background = rounded(Color.parseColor("#F5F0E2"), 10)
+                layoutParams = LinearLayout.LayoutParams(dp(76), dp(42))
+                setOnClickListener {
+                    // 只编码取件码本体（去掉取件点后缀）
+                    showCodeImage(code.substringBefore(" · ").trim(), qr = true,
+                        title = "取件码二维码")
+                }
+            })
+            pc.addView(row)
         }
         if (codes.isNotEmpty()) pc.addView(text("点取件码复制 · 长按表示已取走删除", 12f, muted)
             .apply { setPadding(0, dp(6), 0, 0) })
@@ -490,30 +533,148 @@ class MainActivity : Activity() {
         content.addView(pickupTools)
     }
 
-    /** 从短信/通知文本提取取件码：显式取件码、货架号式编码，并猜取件点/来源。 */
-    private fun parsePickupCodes(raw: String): List<String> {
-        if (raw.isBlank()) return emptyList()
-        val found = linkedSetOf<String>()
-        val explicit = Regex(
-            """(?:取件码|取货码|提货码|凭取件码|凭码|验证码)[:：\s]*([A-Za-z0-9][A-Za-z0-9\-]{2,14})""")
-        explicit.findAll(raw).forEach { found.add(it.groupValues[1]) }
-        Regex("""\b\d{1,3}-\d{1,3}-\d{3,6}\b""").findAll(raw)
-            .forEach { found.add(it.value) }
-        Regex("""\b[A-Za-z]\d{3,6}\b""").findAll(raw)
-            .forEach { found.add(it.value.uppercase()) }
-        // 过滤手机号、日期等误报
-        val codes = found.filter {
-            it.length in 3..16 && !(it.length == 11 && it.all { ch -> ch.isDigit() })
+
+    private fun openParcel(platform: String) {
+        startActivity(android.content.Intent(this, ParcelWebActivity::class.java)
+            .putExtra("platform", platform))
+    }
+
+    /** 生成条形码/二维码位图（ZXing）。 */
+    private fun codeBitmap(content: String, qr: Boolean, widthPx: Int, heightPx: Int): Bitmap? {
+        return try {
+            val format = if (qr) com.google.zxing.BarcodeFormat.QR_CODE
+                         else com.google.zxing.BarcodeFormat.CODE_128
+            val matrix = com.google.zxing.MultiFormatWriter()
+                .encode(content, format, widthPx, heightPx)
+            val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+            for (x in 0 until widthPx) {
+                for (y in 0 until heightPx) {
+                    bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+                }
+            }
+            bmp
+        } catch (e: Exception) { null }
+    }
+
+    /** 大图出示条形码/二维码，自动调到最亮方便扫码，关闭恢复。 */
+    private fun showCodeImage(content: String, qr: Boolean, title: String) {
+        val screenW = resources.displayMetrics.widthPixels
+        val imgW = (screenW * 0.82).toInt()
+        val imgH = if (qr) imgW else (imgW * 0.42).toInt()
+        val bmp = codeBitmap(content, qr, imgW, imgH)
+        if (bmp == null) { toast("生成失败，检查号码格式"); return }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+            setBackgroundColor(Color.WHITE)
         }
-        if (codes.isEmpty()) return emptyList()
-        val pointMatch = Regex(
-            """([^\s，。；:：]{2,14}?(?:驿站|快递柜|丰巢柜|代收点|服务站|快递站))""")
-            .find(raw)?.groupValues?.get(1)
-        val source = listOf("拼多多", "淘宝", "菜鸟", "京东", "顺丰",
-            "中通", "圆通", "韵达", "申通", "极兔", "邮政")
-            .firstOrNull { raw.contains(it) }
-        val suffix = listOfNotNull(pointMatch, source).distinct().joinToString(" · ")
-        return codes.map { if (suffix.isEmpty()) it else "$it · $suffix" }
+        layout.addView(ImageView(this).apply {
+            setImageBitmap(bmp)
+            layoutParams = LinearLayout.LayoutParams(imgW, imgH)
+        })
+        layout.addView(text(content.chunked(4).joinToString(" "), 20f, ink, bold = true)
+            .apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, 0)
+            })
+        val oldBrightness = window.attributes.screenBrightness
+        window.attributes = window.attributes.apply { screenBrightness = 1f }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(layout)
+            .setPositiveButton(if (qr) "切条形码" else "切二维码") { _, _ ->
+                window.attributes = window.attributes.apply {
+                    screenBrightness = oldBrightness
+                }
+                showCodeImage(content, !qr, title)
+            }
+            .setNegativeButton("关闭") { _, _ ->
+                window.attributes = window.attributes.apply {
+                    screenBrightness = oldBrightness
+                }
+            }
+            .setOnCancelListener {
+                window.attributes = window.attributes.apply {
+                    screenBrightness = oldBrightness
+                }
+            }
+            .show()
+    }
+
+    /** 菜鸟身份码：用户自己填写（手机号/身份码），只存本机，可修改清除。 */
+    private fun showIdentityCode() {
+        val saved = store.identityCode
+        if (saved.isEmpty()) {
+            editIdentityCode()
+            return
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+            setBackgroundColor(Color.WHITE)
+        }
+        val screenW = resources.displayMetrics.widthPixels
+        val imgW = (screenW * 0.82).toInt()
+        val bmp = codeBitmap(saved, qr = false, imgW, (imgW * 0.42).toInt())
+        if (bmp != null) layout.addView(ImageView(this).apply {
+            setImageBitmap(bmp)
+            layoutParams = LinearLayout.LayoutParams(imgW, (imgW * 0.42).toInt())
+        })
+        layout.addView(text(saved.chunked(4).joinToString(" "), 22f, ink, bold = true)
+            .apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, 0)
+            })
+        layout.addView(text("出示给驿站扫码取件", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        val oldBrightness = window.attributes.screenBrightness
+        window.attributes = window.attributes.apply { screenBrightness = 1f }
+        fun restore() {
+            window.attributes = window.attributes.apply {
+                screenBrightness = oldBrightness
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("身份码")
+            .setView(layout)
+            .setPositiveButton("二维码") { _, _ ->
+                restore(); showCodeImage(saved, qr = true, title = "身份码二维码")
+            }
+            .setNeutralButton("修改/清除") { _, _ -> restore(); editIdentityCode() }
+            .setNegativeButton("关闭") { _, _ -> restore() }
+            .setOnCancelListener { restore() }
+            .show()
+    }
+
+    private fun editIdentityCode() {
+        val input = EditText(this).apply {
+            hint = "填手机号或菜鸟身份码"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setText(store.identityCode)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("设置身份码")
+            .setMessage("号码只保存在你手机本地，不上传。")
+            .setView(input)
+            .setPositiveButton("保存并出示") { _, _ ->
+                val v = input.text.toString().trim().replace(" ", "")
+                if (v.isEmpty()) {
+                    toast("先填号码")
+                } else {
+                    store.identityCode = v
+                    showIdentityCode()
+                }
+            }
+            .setNeutralButton("清除") { _, _ ->
+                store.identityCode = ""
+                toast("已清除身份码")
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun showPastePickup() {

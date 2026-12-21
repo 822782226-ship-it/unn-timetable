@@ -21,8 +21,8 @@ android {
         applicationId = "cn.unn.timetable"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.5.0"
+        versionCode = 16
+        versionName = "1.5.1"
     }
 
     signingConfigs {
@@ -60,4 +60,5 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.24")
+    implementation("com.google.zxing:core:3.5.3") // 身份码条形码/二维码生成
 }
