@@ -26,6 +26,43 @@ data class Exam(
     val seat: String = ""
 )
 
+/**
+ * 南宁学院节次作息（开始 to 结束），与超级课程表截图一致：
+ * 上午 1-4 节、下午 5-8 节、晚上 9-12 节。
+ * 学校调整作息时只改这一处。
+ */
+val SECTION_TIMES: List<Pair<String, String>> = listOf(
+    "08:20" to "09:00", // 1
+    "09:10" to "09:50", // 2
+    "10:10" to "10:50", // 3
+    "11:00" to "11:40", // 4
+    "14:30" to "15:10", // 5
+    "15:20" to "16:00", // 6
+    "16:20" to "17:00", // 7
+    "17:10" to "17:50", // 8
+    "19:00" to "19:40", // 9
+    "19:50" to "20:30", // 10
+    "20:40" to "21:20", // 11
+    "21:30" to "22:10"  // 12
+)
+
+fun sectionStart(section: Int): String =
+    SECTION_TIMES.getOrNull(section - 1)?.first ?: ""
+
+fun sectionEnd(section: Int): String =
+    SECTION_TIMES.getOrNull(section - 1)?.second ?: ""
+
+/** 如 "08:20-09:50"，跨节取首节开始、末节结束。 */
+fun courseTimeRange(course: Course): String {
+    val s = sectionStart(course.startSection)
+    val e = sectionEnd(course.endSection)
+    return if (s.isEmpty() || e.isEmpty()) "" else "$s-$e"
+}
+
+/** weeks 描述里的第一个周次，解析不到返回 1。 */
+fun firstWeekOf(course: Course): Int =
+    Regex("""(\d+)""").find(course.weeks)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+
 /** 判断某周是否在 weeks 描述内。解析失败时默认显示，避免漏课。 */
 fun courseInWeek(course: Course, week: Int): Boolean {
     val raw = course.weeks.replace("周", "").trim()

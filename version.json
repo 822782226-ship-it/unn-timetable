@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复课表导入：接口按学校根路径/kbcx/推导（原/jwglxt/前缀返回901），页面解析改逻辑文本不再被窄列换行切碎。", "versionCode": 14, "versionName": "1.4.8"}
+{"versionCode": 15, "versionName": "1.5.0", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "周课表照超级课程表重做：顶部周次学期、日期行、左侧节次时间、跨节合并彩色课程块、左右滑切周、点标题选周；当前周按开学日期自动算准（可校准）；今日时间线、课程详情/编辑、空教室参考、考试倒计时、成绩汇总搜索。"}

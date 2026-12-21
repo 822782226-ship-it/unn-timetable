@@ -20,8 +20,8 @@ class TodayWidgetProvider : AppWidgetProvider() {
             .sortedBy { it.startSection }
         val body = if (courses.isEmpty()) "今天没课"
             else courses.joinToString("\n") {
-                "${it.startSection}-${it.endSection}节 ${it.name}" +
-                if (it.room.isNotEmpty()) " · ${it.room}" else ""
+                "${courseTimeRange(it)} ${it.name}" +
+                if (it.room.isNotEmpty()) " @${it.room}" else ""
             }
         for (id in ids) {
             val views = RemoteViews(context.packageName, R.layout.widget_today)

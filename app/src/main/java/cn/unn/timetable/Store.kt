@@ -33,20 +33,87 @@ class Store(context: Context) {
         get() = prefs.getString("term_start", "") ?: ""
         set(v) = prefs.edit().putString("term_start", v).apply()
 
+    /** 学期名称，显示在周课表顶部，可在「生活」里改。 */
+    var termLabel: String
+        get() = prefs.getString("term_label", "2025-2026 第1学期") ?: "2025-2026 第1学期"
+        set(v) = prefs.edit().putString("term_label", v).apply()
+
+    private fun mondayOf(cal: java.util.Calendar): java.util.Calendar {
+        val c = cal.clone() as java.util.Calendar
+        c.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        c.set(java.util.Calendar.MINUTE, 0)
+        c.set(java.util.Calendar.SECOND, 0)
+        c.set(java.util.Calendar.MILLISECOND, 0)
+        val dow = c.get(java.util.Calendar.DAY_OF_WEEK)
+        val offset = if (dow == java.util.Calendar.SUNDAY) -6 else 2 - dow
+        c.add(java.util.Calendar.DAY_OF_MONTH, offset)
+        return c
+    }
+
+    /**
+     * 第 1 周周一。用户设过开学日期就用它（自动对齐到周一）；
+     * 没设过按学期规律推算：秋季学期取最接近 9 月 1 日的周一，
+     * 春季学期取最接近 3 月 1 日的周一。
+     * 例：2026-12-21（周一）推算开学 2026-08-31，正好第 17 周，
+     * 与超级课程表一致，不再出现手动周次停在第 13 周的问题。
+     */
+    fun termStartMonday(): java.util.Calendar {
+        if (termStart.isNotEmpty()) {
+            try {
+                val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                val cal = java.util.Calendar.getInstance()
+                cal.time = fmt.parse(termStart)!!
+                return mondayOf(cal)
+            } catch (e: Exception) { /* 落到推算 */ }
+        }
+        val now = java.util.Calendar.getInstance()
+        val month = now.get(java.util.Calendar.MONTH) + 1
+        val year = now.get(java.util.Calendar.YEAR)
+        val anchor = java.util.Calendar.getInstance()
+        when {
+            month >= 8 -> anchor.set(year, java.util.Calendar.SEPTEMBER, 1)
+            month == 1 -> anchor.set(year - 1, java.util.Calendar.SEPTEMBER, 1)
+            else -> anchor.set(year, java.util.Calendar.MARCH, 1)
+        }
+        // 最接近锚点的周一
+        val monday = mondayOf(anchor)
+        val diffDays = (anchor.timeInMillis - monday.timeInMillis) / 86400000L
+        if (diffDays >= 4) monday.add(java.util.Calendar.DAY_OF_MONTH, 7)
+        return monday
+    }
+
     fun computedWeek(): Int {
-        if (termStart.isEmpty()) return currentWeek
-        return try {
-            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
-            val start = fmt.parse(termStart)!!.time
-            val days = (System.currentTimeMillis() - start) / 86400000L
-            (days / 7 + 1).toInt().coerceIn(1, 30)
-        } catch (e: Exception) { currentWeek }
+        val start = termStartMonday().timeInMillis
+        val today = mondayOf(java.util.Calendar.getInstance()).timeInMillis
+        val weeks = ((today - start) / (7L * 86400000L)).toInt() + 1
+        return weeks.coerceIn(1, 30)
+    }
+
+    /** 某周周一的日期（week=1 即开学周）。 */
+    fun mondayOfWeek(week: Int): java.util.Calendar {
+        val c = termStartMonday()
+        c.add(java.util.Calendar.DAY_OF_MONTH, (week - 1) * 7)
+        return c
+    }
+
+    /** 校准当前周：把本周设为第 week 周，反推开学日期并保存。 */
+    fun calibrateCurrentWeek(week: Int) {
+        val monday = mondayOf(java.util.Calendar.getInstance())
+        monday.add(java.util.Calendar.DAY_OF_MONTH, -(week - 1) * 7)
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+        termStart = fmt.format(monday.time)
+        currentWeek = week
     }
 
     /** 取件码备忘，一行一个。 */
     var pickupCodes: String
         get() = prefs.getString("pickup_codes", "") ?: ""
         set(v) = prefs.edit().putString("pickup_codes", v).apply()
+
+    /** 常用取件点，一行一个（如 菜鸟驿站·新工科大楼）。 */
+    var pickupPoints: String
+        get() = prefs.getString("pickup_points", "") ?: ""
+        set(v) = prefs.edit().putString("pickup_points", v).apply()
 
     var lastSync: String
         get() = prefs.getString("last_sync", "") ?: ""
