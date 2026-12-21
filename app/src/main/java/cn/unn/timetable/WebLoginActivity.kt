@@ -38,6 +38,8 @@ class WebLoginActivity : Activity() {
     companion object {
         private const val JW_LOGIN = "https://jw.unn.edu.cn/jwglxt/xtgl/login_slogin.html"
         private const val EHALL = "https://ehall.unn.edu.cn/"
+        // 正方个人课表页（顶层打开，避开一网通办跨域 iframe 抓不到表格的问题）
+        private const val JW_KB = "https://jw.unn.edu.cn/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
     }
 
     private lateinit var web: WebView
@@ -49,6 +51,8 @@ class WebLoginActivity : Activity() {
     private var clickedKbcx = false
     private var autoGrabbedForUrl = ""
     private var autoMode = false
+    private var jumpedToJw = false
+    private var pendingGrab = false
     private val autoRunnable = object : Runnable {
         override fun run() {
             probePage()
@@ -180,7 +184,7 @@ class WebLoginActivity : Activity() {
         val js = "(function(){var t=document.body?document.body.innerText:'';" +
             "function has(x){return t.indexOf(x)>=0;}" +
             "var login=has('微信扫码登录')||(has('密码')&&(has('账号登录')||has('用户登录')));" +
-            "var table=has('周数')&&(has('课表信息')||has('星期一')||has('星期二'));" +
+            "var table=(has('的课表')||has('课表信息'))&&(has('星期一')||has('星期二'));" +
             "return (table?'T':'-')+(has('个人课表查询')?'K':'-')" +
             "+(has('教务系统')?'J':'-')+(login?'L':'-')+'|'+location.href;})();"
         web.evaluateJavascript(js) { value ->
@@ -189,6 +193,14 @@ class WebLoginActivity : Activity() {
             val url = raw.substringAfter('|', "")
             if (flags.length < 4) return@evaluateJavascript
             when {
+                // 已登录且不在教务域名：顶层跳到教务课表页（iframe 里跨域抓不到，接口也调不了）
+                flags[3] != 'L' && (flags[0] == 'T' || flags[1] == 'K' || flags[2] == 'J') &&
+                    !url.contains("jw.unn.edu.cn") && !jumpedToJw -> {
+                    jumpedToJw = true
+                    autoMode = true
+                    Toast.makeText(this, "登录成功，正在打开教务课表导入…", Toast.LENGTH_SHORT).show()
+                    web.loadUrl(JW_KB)
+                }
                 flags[0] == 'T' && autoGrabbedForUrl != url -> {
                     autoGrabbedForUrl = url
                     autoMode = true
@@ -290,9 +302,18 @@ class WebLoginActivity : Activity() {
      * 抓课表，两种正方视图都认：列表视图 星期|节次(1-2，不带“节”字)|课表信息（课程名/周数：/上课地点：/教师：），星期常 rowspan 合并；网格视图 星期在列头、节次在行头、课程在交叉单元格。页面里展开 rowspan/colspan 成网格解析，递归进 iframe，同时把原始行文本带回做成绩识别和 Kotlin 侧兜底解析。解析 JS 已用模拟正方页面（列表+网格）离线测试通过。
      */
     private fun grabPage() {
+        val cur = web.url ?: ""
+        if (!cur.contains("jw.unn.edu.cn")) {
+            // 课表嵌在一网通办跨域 iframe 里时顶层抓不到，先顶层进教务再导入
+            jumpedToJw = true
+            autoGrabbedForUrl = ""
+            Toast.makeText(this, "正在进入教务课表页导入…", Toast.LENGTH_SHORT).show()
+            web.loadUrl(JW_KB)
+            return
+        }
         val js = """
             (function(){
-            var courses=[], seen={}, rows=[];
+            var courses=[], seen={}, rows=[], diag={host:location.host,tables:0,iframes:0,textLen:0,api:'未调用',kb:0};
             function docsOf(doc,out){
             out.push(doc);
             doc.querySelectorAll('iframe,frame').forEach(function(f){
@@ -314,7 +335,7 @@ class WebLoginActivity : Activity() {
             }
             function cleanName(s){
             return (s||'').replace(/[-]/g,'')
-            .replace(/^]*】/,'')
+            .replace(/^【[^】]*】/,'')
             .replace(/\s*[（(]\d+\s*[-~至]\s*\d+\s*节.*$/,'')
             .replace(/\s*第?\d+(?:\s*[-,，、]\s*\d+)*\s*周.*$/,'')
             .replace(/\s+/g,' ').trim();
@@ -416,8 +437,11 @@ class WebLoginActivity : Activity() {
             addCourse(info.name,info.teacher,info.room,weekday,start,end,info.weeks);
             });
             }
+            diag.iframes=document.querySelectorAll('iframe,frame').length;
+            diag.textLen=document.body?document.body.innerText.length:0;
             docsOf(document,[]).forEach(function(doc){
             doc.querySelectorAll('table').forEach(function(table){
+            diag.tables++;
             var grid=[];
             var trs=table.querySelectorAll('tr');
             for(var r=0;r<trs.length;r++){
@@ -485,8 +509,50 @@ class WebLoginActivity : Activity() {
             }
             });
             });
-            UnnBridge.onGrab(JSON.stringify({courses:courses,rows:rows}),
-            document.title, location.href);
+            function send(){ UnnBridge.onGrab(JSON.stringify({courses:courses,rows:rows,diag:diag}),
+            document.title, location.href); }
+            // 优先走正方数据接口（学超级课程表）：同域 fetch 带登录 Cookie 拿 kbList JSON
+            function termParams(){
+              var xnm='',xqm='';
+              var a=document.querySelector('#xnm'),b=document.querySelector('#xqm');
+              if(a&&a.value) xnm=a.value;
+              if(b&&b.value) xqm=b.value;
+              if(!xnm||!xqm){
+                var d=new Date(),y=d.getFullYear(),m=d.getMonth()+1;
+                if(m>=8){xnm=''+y;xqm='3';}
+                else if(m===1){xnm=''+(y-1);xqm='3';}
+                else{xnm=''+(y-1);xqm='12';}
+              }
+              return 'xnm='+encodeURIComponent(xnm)+'&xqm='+encodeURIComponent(xqm)+'&kzlx=ck';
+            }
+            function parseKb(list){
+              (list||[]).forEach(function(k){
+                var sec=(''+(k.jcs||'')).match(/(\d+)\s*[-~至]\s*(\d+)/);
+                var start=sec?parseInt(sec[1]):parseInt(k.jcor||k.jc||0);
+                var end=sec?parseInt(sec[2]):start;
+                addCourse(k.kcmc||'',k.xm||'',k.cdmc||'',parseInt(k.xqj||0),start,end,k.zcd||'');
+              });
+            }
+            var urls=['/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',
+                      '/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151'];
+            function tryApi(i){
+              if(i>=urls.length){ send(); return; }
+              fetch(urls[i],{method:'POST',credentials:'include',
+                headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
+                'X-Requested-With':'XMLHttpRequest'},body:termParams()})
+              .then(function(r){ diag.api='HTTP '+r.status; return r.text(); })
+              .then(function(t){
+                try{
+                  var j=JSON.parse(t);
+                  var list=j.kbList||j.kbList2||[];
+                  diag.kb=list.length;
+                  if(list.length){ courses=[];seen={}; parseKb(list); send(); return; }
+                }catch(e){ diag.api+=' 非JSON'; }
+                tryApi(i+1);
+              })
+              .catch(function(e){ diag.api='请求失败'; tryApi(i+1); });
+            }
+            tryApi(0);
             })();
         """.trimIndent()
         web.evaluateJavascript(js, null)
@@ -538,10 +604,15 @@ class WebLoginActivity : Activity() {
                         parseGrade(cells)?.let { grades.add(it) }
                     }
                     if (courses.isEmpty() && grades.isEmpty()) {
+                        val d = root.optJSONObject("diag")
+                        val diagText = if (d != null)
+                            "诊断：域名${'$'}{d.optString("host")} 表格${'$'}{d.optInt("tables")}个 " +
+                            "框架${'$'}{d.optInt("iframes")}个 文本${'$'}{d.optInt("textLen")}字 " +
+                            "接口${'$'}{d.optString("api")} kbList${'$'}{d.optInt("kb")}条"
+                        else ""
                         Toast.makeText(
                             this@WebLoginActivity,
-                            if (autoMode) "已到课表页但没识别到课表，选好学年学期点查询后，再点右上「导入本页课表」"
-                            else "本页没识别到课表/成绩，先登录进入「个人课表查询」再导入",
+                            "没导入到课表，选好学年学期点查询后再点右上「导入本页课表」。$diagText",
                             Toast.LENGTH_LONG
                         ).show()
                         autoMode = false
