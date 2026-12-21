@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,7 +10,7 @@ plugins {
 // 应用内更新可直接覆盖安装，不再出现签名冲突。
 val signingKeystore = file("signing.jks")
 signingKeystore.writeBytes(
-    java.util.Base64.getMimeDecoder().decode(file("signing.keystore.b64").readText())
+    Base64.getMimeDecoder().decode(file("signing.keystore.b64").readText())
 )
 
 android {
@@ -19,8 +21,8 @@ android {
         applicationId = "cn.unn.timetable"
         minSdk = 24
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.4.5"
+        versionCode = 12
+        versionName = "1.4.6"
     }
 
     signingConfigs {
