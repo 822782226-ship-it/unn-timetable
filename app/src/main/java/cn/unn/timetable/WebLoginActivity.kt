@@ -1,7 +1,10 @@
 package cn.unn.timetable
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
 import android.graphics.Color
 import android.os.Build
 import android.provider.MediaStore
@@ -17,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -313,7 +317,7 @@ class WebLoginActivity : Activity() {
         }
         val js = """
             (function(){
-            var courses=[], seen={}, rows=[], diag={host:location.host,tables:0,iframes:0,textLen:0,api:'未调用',kb:0};
+            var courses=[], seen={}, rows=[], diag={host:location.host,path:location.pathname,tables:0,iframes:0,textLen:0,pageCourses:0,term:'',api:'未调用',kb:0,apiAttempts:[]};
             function docsOf(doc,out){
             out.push(doc);
             doc.querySelectorAll('iframe,frame').forEach(function(f){
@@ -360,8 +364,8 @@ class WebLoginActivity : Activity() {
             var wm=joined.match(/周数\s*[:：]\s*([0-9][0-9,\-，、\s]*周(?:\s*[（(][单双][)）])?(?:\s*[,，、]\s*[0-9][0-9\-]*\s*周(?:\s*[（(][单双][)）])?)*)/);
             if(wm) weeks=wm[1].replace(/\s+/g,'');
             else{
-            var wm2=joined.match(/(?:第)?(\d+(?:\s*[-,，、]\s*\d+)*)\s*周(\s*[（(][单双][)）])?/);
-            if(wm2) weeks=wm2[1].replace(/\s/g,'')+'周'+(wm2[2]?wm2[2].replace(/\s/g,''):'');
+            var wm2=joined.match(/(?:第)?(\d+(?:\s*[-,，、]\s*\d+)*\s*周(?:\s*[,，、]\s*\d+(?:\s*-\s*\d+)?\s*周)*)(\s*[（(][单双][)）])?/);
+            if(wm2) weeks=wm2[1].replace(/\s/g,'')+(wm2[2]?wm2[2].replace(/\s/g,''):'');
             }
             var room='',teacher='';
             var rm=joined.match(/上课地点\s*[:：]\s*(.+?)(?=\s*(?:教师|教学班|校区|上课时间|周数)\s*[:：]|$)/);
@@ -508,51 +512,118 @@ class WebLoginActivity : Activity() {
             parseListRow(texts,cellsArr);
             }
             });
+            // 锚点兜底：正方网格单元格 id 形如 4-1（星期-节次），课程块 .timetable_con
+            doc.querySelectorAll('td[id]').forEach(function(cell){
+            var m=(cell.id||'').match(/^([1-7])-(\d{1,2})$/);
+            if(!m) return;
+            var blocks=cell.querySelectorAll('.timetable_con');
+            if(blocks.length===0){ parseBlock(txt(cell),parseInt(m[1]),parseInt(m[2]),1); }
+            else blocks.forEach(function(b){ parseBlock(txt(b),parseInt(m[1]),parseInt(m[2]),1); });
             });
+            });
+            diag.pageCourses=courses.length;
             function send(){ UnnBridge.onGrab(JSON.stringify({courses:courses,rows:rows,diag:diag}),
             document.title, location.href); }
             // 优先走正方数据接口（学超级课程表）：同域 fetch 带登录 Cookie 拿 kbList JSON
-            function termParams(){
-              var xnm='',xqm='';
-              var a=document.querySelector('#xnm'),b=document.querySelector('#xqm');
-              if(a&&a.value) xnm=a.value;
-              if(b&&b.value) xqm=b.value;
-              if(!xnm||!xqm){
-                var d=new Date(),y=d.getFullYear(),m=d.getMonth()+1;
-                if(m>=8){xnm=''+y;xqm='3';}
-                else if(m===1){xnm=''+(y-1);xqm='3';}
-                else{xnm=''+(y-1);xqm='12';}
+            // 学年学期归一化：2026-2027 第1学期 => xnm=2026, xqm=3（第2学期=12, 第3学期=16）
+            // 下拉框 value 与显示可能不一致（value=3 显示1，或 value=1 显示1），按显示文本映射，
+            // 再依次试原始 value 和按日期推算，全部记录到诊断。
+            function selInfo(id,name){
+              var el=document.querySelector('#'+id)||document.querySelector('select[name="'+name+'"]');
+              if(!el) return {value:'',text:''};
+              var opt=el.options&&el.selectedIndex>=0?el.options[el.selectedIndex]:null;
+              return {value:el.value||'',text:opt?(opt.text||'').trim():''};
+            }
+            function termCombos(){
+              var a=selInfo('xnm','xnm'), b=selInfo('xqm','xqm');
+              var combos=[], seenCombo={};
+              function push(xnm,xqm,src){
+                if(!xnm||!xqm) return;
+                var k=xnm+'/'+xqm;
+                if(seenCombo[k]) return;
+                seenCombo[k]=1; combos.push({xnm:''+xnm,xqm:''+xqm,src:src});
               }
-              return 'xnm='+encodeURIComponent(xnm)+'&xqm='+encodeURIComponent(xqm)+'&kzlx=ck&xsdm=&kclbdm=&kclxdm=';
+              var yearM=(a.text+' '+a.value).match(/(20\d{2})/);
+              var termMap={'1':'3','2':'12','3':'16'};
+              var codeFromText=termMap[b.text.replace(/\s/g,'')]||'';
+              var codeFromValue=(b.value==='3'||b.value==='12'||b.value==='16')?b.value:'';
+              if(yearM) push(yearM[1],codeFromText||codeFromValue,'下拉显示归一化');
+              push(a.value,b.value,'下拉原始value');
+              var d=new Date(),y=d.getFullYear(),m=d.getMonth()+1;
+              if(m>=8) push(y,'3','日期推算');
+              else if(m===1) push(y-1,'3','日期推算');
+              else push(y-1,'12','日期推算');
+              diag.term='学年下拉 value='+a.value+' 显示='+a.text+
+                '；学期下拉 value='+b.value+' 显示='+b.text+
+                '；尝试组合 '+combos.map(function(c){return 'xnm='+c.xnm+',xqm='+c.xqm+'('+c.src+')';}).join(' / ');
+              return combos;
             }
             function parseKb(list){
               (list||[]).forEach(function(k){
-                var sec=(''+(k.jcs||'')).match(/(\d+)\s*[-~至]\s*(\d+)/);
-                var start=sec?parseInt(sec[1]):parseInt(k.jcor||k.jc||0);
-                var end=sec?parseInt(sec[2]):start;
-                addCourse(k.kcmc||'',k.xm||'',k.cdmc||'',parseInt(k.xqj||0),start,end,k.zcd||'');
+                var wd=parseInt(k.xqj||0);
+                if(!(wd>=1&&wd<=7)) wd=weekdayOf(''+(k.xqjmc||k.xqj||''));
+                var sec=(''+(k.jcs||k.jcor||k.jc||'')).match(/(\d+)\s*[-~至]\s*(\d+)/);
+                var start=0,end=0;
+                if(sec){ start=parseInt(sec[1]); end=parseInt(sec[2]); }
+                else{
+                  var jc=(''+(k.jcs||k.jcor||k.jc||'')).replace(/\s/g,'');
+                  var m4=jc.match(/^(\d{2})(\d{2})$/);
+                  if(m4){ start=parseInt(m4[1]); end=parseInt(m4[2]); }
+                  else if(/^\d+$/.test(jc)){ start=parseInt(jc); end=start; }
+                }
+                addCourse(k.kcmc||k.kc_mc||'',k.xm||k.jsxm||'',k.cdmc||k.cd_mc||k.jxdd||'',
+                  wd,start,end,k.zcd||k.zc||'');
               });
             }
-            // 开源正方适配（小爱课程表/jwgl-ics 等）实测：个人课表数据接口是 cxXsgrkb
-            var urls=['/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151',
-                      '/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',
-                      '/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N253508'];
+            // 开源正方适配实测：个人课表数据接口 cxXsgrkb，gnmkdm 多为 N2151
+            var pageCourses=courses, pageSeen=seen;
+            var attempts=[];
+            termCombos().forEach(function(c){
+              attempts.push({url:'/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151',combo:c});
+            });
+            var first=attempts[0].combo;
+            attempts.push({url:'/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',combo:first});
+            attempts.push({url:'/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N253508',combo:first});
             function tryApi(i){
-              if(i>=urls.length){ send(); return; }
-              fetch(urls[i],{method:'POST',credentials:'include',
+              if(i>=attempts.length){ courses=pageCourses; seen=pageSeen; send(); return; }
+              var at=attempts[i];
+              var body='xnm='+encodeURIComponent(at.combo.xnm)+'&xqm='+encodeURIComponent(at.combo.xqm)+
+                '&kzlx=ck&xsdm=&kclbdm=&kclxdm=';
+              var label=at.url.split('?')[0].split('/').pop()+'?'+at.url.split('?')[1]+
+                ' xnm='+at.combo.xnm+' xqm='+at.combo.xqm;
+              fetch(at.url,{method:'POST',credentials:'include',
                 headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
-                'X-Requested-With':'XMLHttpRequest'},body:termParams()})
-              .then(function(r){ diag.api='HTTP '+r.status; return r.text(); })
-              .then(function(t){
+                'X-Requested-With':'XMLHttpRequest'},body:body})
+              .then(function(r){ diag.api='HTTP '+r.status; return r.text().then(function(t){return {status:r.status,t:t};}); })
+              .then(function(res){
+                var note=label+' -> HTTP '+res.status+' 响应'+res.t.length+'字';
                 try{
-                  var j=JSON.parse(t);
+                  var j=JSON.parse(res.t);
                   var list=j.kbList||j.kbList2||[];
                   diag.kb=list.length;
-                  if(list.length){ courses=[];seen={}; parseKb(list); send(); return; }
-                }catch(e){ diag.api+=' 非JSON'; }
+                  note+=' kbList='+list.length+'条';
+                  if(list.length){
+                    courses=[]; seen={}; parseKb(list);
+                    note+=' 解析出'+courses.length+'门';
+                    diag.apiAttempts.push(note);
+                    if(courses.length){ send(); return; }
+                    // 接口有数据但字段没解析出来：不能清掉页面解析结果，继续试下一个
+                    courses=pageCourses; seen=pageSeen;
+                  }else{
+                    note+=' 顶层字段='+Object.keys(j).slice(0,8).join(',');
+                    diag.apiAttempts.push(note);
+                  }
+                }catch(e){
+                  note+=' 非JSON'+(/login|登录|统一身份/.test(res.t)?'(疑似登录页)':'');
+                  diag.apiAttempts.push(note);
+                }
                 tryApi(i+1);
               })
-              .catch(function(e){ diag.api='请求失败'; tryApi(i+1); });
+              .catch(function(e){
+                diag.api='请求失败';
+                diag.apiAttempts.push(label+' -> 请求失败 '+(e&&e.message?e.message:e));
+                tryApi(i+1);
+              });
             }
             tryApi(0);
             })();
@@ -607,16 +678,40 @@ class WebLoginActivity : Activity() {
                     }
                     if (courses.isEmpty() && grades.isEmpty()) {
                         val d = root.optJSONObject("diag")
-                        val diagText = if (d != null)
-                            "诊断：域名${d.optString("host")} 表格${d.optInt("tables")}个 " +
-                            "框架${d.optInt("iframes")}个 文本${d.optInt("textLen")}字 " +
-                            "接口${d.optString("api")} kbList${d.optInt("kb")}条"
-                        else ""
-                        Toast.makeText(
-                            this@WebLoginActivity,
-                            "没导入到课表，选好学年学期点查询后再点右上「导入本页课表」。$diagText",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        val attempts = d?.optJSONArray("apiAttempts")
+                        val diagText = buildString {
+                            appendLine("没导入到课表。选好学年学期点「查询」后，再点右上「导入本页课表」。")
+                            appendLine()
+                            appendLine("诊断信息（可长按选择或点复制发给开发者）：")
+                            if (d != null) {
+                                appendLine("域名：${d.optString("host")}")
+                                appendLine("路径：${d.optString("path")}")
+                                appendLine("表格：${d.optInt("tables")} 个，框架：${d.optInt("iframes")} 个，页面文本：${d.optInt("textLen")} 字")
+                                appendLine("页面解析课程：${d.optInt("pageCourses")} 门")
+                                appendLine("学年学期：${d.optString("term")}")
+                                appendLine("接口尝试：")
+                                if (attempts != null && attempts.length() > 0) {
+                                    for (i in 0 until attempts.length())
+                                        appendLine("${i + 1}. ${attempts.optString(i)}")
+                                } else appendLine("（无）")
+                            } else appendLine("（无诊断数据）")
+                        }.trim()
+                        val tv = TextView(this@WebLoginActivity).apply {
+                            text = diagText
+                            textSize = 14f
+                            setTextIsSelectable(true)
+                            setPadding(dp(20), dp(16), dp(20), dp(8))
+                        }
+                        android.app.AlertDialog.Builder(this@WebLoginActivity)
+                            .setTitle("导入失败")
+                            .setView(ScrollView(this@WebLoginActivity).apply { addView(tv) })
+                            .setPositiveButton("复制诊断") { _, _ ->
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("课表导入诊断", diagText))
+                                Toast.makeText(this@WebLoginActivity, "诊断已复制", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("关闭", null)
+                            .show()
                         autoMode = false
                         return@runOnUiThread
                     }
