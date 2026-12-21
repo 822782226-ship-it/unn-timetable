@@ -1,6 +1,9 @@
 package cn.unn.timetable
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
@@ -9,6 +12,8 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
@@ -127,7 +132,29 @@ class ParcelWebActivity : Activity() {
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                // 拼多多/淘宝网页常跳转 pinduoduo://、taobao:// 等 App scheme，
+                // WebView 直接加载会报 ERR_UNKNOWN_URL_SCHEME。拦截后尝试拉起
+                // 对应 App，拉不起就留在网页版，不让页面变成错误页。
+                override fun shouldOverrideUrlLoading(
+                    view: WebView, request: WebResourceRequest
+                ): Boolean = handleScheme(request.url?.toString())
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView, url: String?): Boolean =
+                    handleScheme(url)
+
+                override fun onReceivedError(
+                    view: WebView, request: WebResourceRequest, error: WebResourceError
+                ) {
+                    // 兜底：仍撞上未知 scheme 错误页时回退到包裹/身份码网页版
+                    if (request.isForMainFrame &&
+                        error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
+                        toast("已留在网页版，登录后可继续查看")
+                        view.loadUrl(mobileUrl())
+                    }
+                }
+            }
             webChromeClient = WebChromeClient()
         }
         CookieManager.getInstance().setAcceptCookie(true)
@@ -136,6 +163,35 @@ class ParcelWebActivity : Activity() {
         root.addView(web)
         setContentView(root)
         web.loadUrl(mobileUrl())
+    }
+
+    /** 返回 true 表示已拦截（非 http/https 不交给 WebView 加载）。 */
+    private fun handleScheme(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val scheme = Uri.parse(url).scheme?.lowercase()
+        if (scheme == "http" || scheme == "https" || scheme == "about" ||
+            scheme == "data" || scheme == "blob" || scheme == "javascript") return false
+        // intent:// 带 fallback 时优先回网页版，避免跳走后回不来
+        if (scheme == "intent") {
+            val fallback = try {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                    .getStringExtra("browser_fallback_url")
+            } catch (e: Exception) { null }
+            if (!fallback.isNullOrBlank()) {
+                web.loadUrl(fallback)
+                return true
+            }
+        }
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            true
+        } catch (e: ActivityNotFoundException) {
+            toast("没装对应App或无法拉起，已留在网页版")
+            true
+        } catch (e: Exception) {
+            toast("已留在网页版，登录后可继续查看")
+            true
+        }
     }
 
     private fun applyUserAgent() {

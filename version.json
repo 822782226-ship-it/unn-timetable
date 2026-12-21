@@ -1,1 +1,1 @@
-{"versionCode": 20, "versionName": "1.6.2", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "设置页加返回按钮、系统返回回上一页；取件页新增淘宝身份码、拼多多身份码入口（官方页面自己登录出示），菜鸟身份码条形码生成保留。"}
+{"versionCode": 21, "versionName": "1.6.3", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复拼多多包裹页跳转 pinduoduo:// 报错打不开：拦截非 http scheme，尝试拉起拼多多App，拉不起留在网页版。"}
