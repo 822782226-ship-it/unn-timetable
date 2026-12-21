@@ -6,7 +6,7 @@ plugins {
 // 固定签名：keystore 以 Base64 文本存放在 signing.keystore.b64，
 // 构建时解码使用。保证 GitHub Actions 每次打包签名一致，
 // 应用内更新可直接覆盖安装，不再出现签名冲突。
-val signingKeystore = layout.buildDirectory.file("signing.p12").get().asFile
+val signingKeystore = layout.buildDirectory.file("signing.jks").get().asFile
 signingKeystore.parentFile.mkdirs()
 signingKeystore.writeBytes(
     java.util.Base64.getMimeDecoder().decode(file("signing.keystore.b64").readText())
@@ -20,8 +20,8 @@ android {
         applicationId = "cn.unn.timetable"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.4.2"
+        versionCode = 9
+        versionName = "1.4.3"
     }
 
     signingConfigs {
@@ -30,7 +30,7 @@ android {
             storePassword = "unn-timetable-2026"
             keyAlias = "unn"
             keyPassword = "unn-timetable-2026"
-            storeType = "PKCS12"
+            storeType = "JKS"
         }
     }
 
