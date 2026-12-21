@@ -20,8 +20,8 @@ android {
         applicationId = "cn.unn.timetable"
         minSdk = 24
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.4.1"
+        versionCode = 8
+        versionName = "1.4.2"
     }
 
     signingConfigs {
@@ -31,8 +31,6 @@ android {
             keyAlias = "unn"
             keyPassword = "unn-timetable-2026"
             storeType = "PKCS12"
-            enableV1Signing = true
-            enableV2Signing = true
         }
     }
 
