@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复课表导入：登录后自动进教务走数据接口导入整学期课表，失败时显示诊断信息。", "versionCode": 3, "versionName": "1.2.0"}
+{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复课表导入：登录后自动进教务走数据接口导入整学期课表，失败时显示诊断信息。", "versionCode": 4, "versionName": "1.2.1"}

@@ -523,7 +523,7 @@ class WebLoginActivity : Activity() {
                 else if(m===1){xnm=''+(y-1);xqm='3';}
                 else{xnm=''+(y-1);xqm='12';}
               }
-              return 'xnm='+encodeURIComponent(xnm)+'&xqm='+encodeURIComponent(xqm)+'&kzlx=ck';
+              return 'xnm='+encodeURIComponent(xnm)+'&xqm='+encodeURIComponent(xqm)+'&kzlx=ck&xsdm=&kclbdm=&kclxdm=';
             }
             function parseKb(list){
               (list||[]).forEach(function(k){
@@ -533,8 +533,10 @@ class WebLoginActivity : Activity() {
                 addCourse(k.kcmc||'',k.xm||'',k.cdmc||'',parseInt(k.xqj||0),start,end,k.zcd||'');
               });
             }
-            var urls=['/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',
-                      '/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151'];
+            // 开源正方适配（小爱课程表/jwgl-ics 等）实测：个人课表数据接口是 cxXsgrkb
+            var urls=['/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151',
+                      '/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',
+                      '/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N253508'];
             function tryApi(i){
               if(i>=urls.length){ send(); return; }
               fetch(urls[i],{method:'POST',credentials:'include',
