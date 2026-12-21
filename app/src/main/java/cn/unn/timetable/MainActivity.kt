@@ -49,6 +49,7 @@ class MainActivity : Activity() {
         store = Store(this)
         buildShell()
         render()
+        Updater.check(this, manual = false)
     }
 
     override fun onResume() {
@@ -438,7 +439,7 @@ class MainActivity : Activity() {
         }
         c.addView(scanBtn)
         c.addView(text(
-            "微信扫码或账号密码都能登录：扫码先保存二维码到相册，微信扫一扫选相册图片确认；进入个人课表后一键导入。",
+            "微信扫码或账号密码都能登录：扫码先保存二维码到相册，微信扫一扫选相册图片确认；登录后自动进入教务导入整学期课表。",
             13f, muted
         ).apply { setPadding(0, dp(8), 0, 0) })
         content.addView(c)
@@ -455,6 +456,23 @@ class MainActivity : Activity() {
             setOnClickListener { showAddCourse() }
         }
         content.addView(addBtn)
+
+        val updateBtn = Button(this).apply {
+            text = "检查更新（当前 v${Updater.currentVersionName(this@MainActivity)}）"
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(ink)
+            background = rounded(Color.WHITE, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener { Updater.check(this@MainActivity, manual = true) }
+        }
+        content.addView(updateBtn)
+        content.addView(text(
+            "有新版会在应用内直接下载安装，不用去网页下载。",
+            13f, muted
+        ).apply { setPadding(dp(4), 0, 0, dp(10)) })
 
         val clearBtn = Button(this).apply {
             text = "清除账号和密码"

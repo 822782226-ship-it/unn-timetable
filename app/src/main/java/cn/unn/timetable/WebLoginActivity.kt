@@ -7,6 +7,8 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Base64
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -41,6 +43,18 @@ class WebLoginActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var store: Store
     private var scanMode = true
+    // 登录后自动流程（学超级课程表）：进教务 -> 个人课表查询 -> 自动抓课表导入
+    private val handler = Handler(Looper.getMainLooper())
+    private var clickedJw = false
+    private var clickedKbcx = false
+    private var autoGrabbedForUrl = ""
+    private var autoMode = false
+    private val autoRunnable = object : Runnable {
+        override fun run() {
+            probePage()
+            handler.postDelayed(this, 2500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,7 +87,7 @@ class WebLoginActivity : Activity() {
         })
         root.addView(bar)
         root.addView(TextView(this).apply {
-            text = "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录 → 进「教务系统」→「个人课表查询」→ 点右上「导入本页课表」。也可切换账号密码登录。页面太小可双指缩放。"
+            text = "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入教务并导入整学期课表，不用手动点。也可切换账号密码登录。页面太小可双指缩放。"
             textSize = 13f
             setTextColor(Color.parseColor("#8A8578"))
             setPadding(dp(16), 0, dp(16), dp(8))
@@ -148,7 +162,64 @@ class WebLoginActivity : Activity() {
             } else false
         }
         web.loadUrl(EHALL)
+        handler.postDelayed(autoRunnable, 2500)
     }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(autoRunnable)
+        super.onDestroy()
+    }
+
+    /**
+     * 每 2.5 秒探一次页面状态，登录成功后自动走完（学超级课程表一键导入）：
+     * 一网通办首页点「教务系统」-> 教务里点「个人课表查询」-> 课表出来自动导入。
+     * 每步只自动点一次，失败用户仍可手动点，右上按钮也可手动导入。
+     */
+    private fun probePage() {
+        if (!::web.isInitialized) return
+        val js = "(function(){var t=document.body?document.body.innerText:'';" +
+            "function has(x){return t.indexOf(x)>=0;}" +
+            "var login=has('微信扫码登录')||(has('密码')&&(has('账号登录')||has('用户登录')));" +
+            "var table=has('周数')&&(has('课表信息')||has('星期一')||has('星期二'));" +
+            "return (table?'T':'-')+(has('个人课表查询')?'K':'-')" +
+            "+(has('教务系统')?'J':'-')+(login?'L':'-')+'|'+location.href;})();"
+        web.evaluateJavascript(js) { value ->
+            val raw = value?.trim()?.trim('"') ?: return@evaluateJavascript
+            val flags = raw.substringBefore('|')
+            val url = raw.substringAfter('|', "")
+            if (flags.length < 4) return@evaluateJavascript
+            when {
+                flags[0] == 'T' && autoGrabbedForUrl != url -> {
+                    autoGrabbedForUrl = url
+                    autoMode = true
+                    Toast.makeText(this, "检测到课表，正在自动导入…", Toast.LENGTH_SHORT).show()
+                    grabPage()
+                }
+                flags[3] == 'L' -> Unit // 还在登录页，等用户扫码/输密码
+                flags[1] == 'K' && !clickedKbcx -> {
+                    clickedKbcx = true
+                    Toast.makeText(this, "登录成功，正在打开个人课表…", Toast.LENGTH_SHORT).show()
+                    clickByText("个人课表查询")
+                }
+                flags[2] == 'J' && !clickedJw -> {
+                    clickedJw = true
+                    Toast.makeText(this, "登录成功，正在进入教务系统…", Toast.LENGTH_SHORT).show()
+                    clickByText("教务系统")
+                }
+            }
+        }
+    }
+
+    /** 点页面里文字包含 target 的最小元素（点击会冒泡到卡片/菜单的处理器）。 */
+    private fun clickByText(target: String) {
+        val js = "(function(){var best=null,bestLen=1e9;" +
+            "document.querySelectorAll('a,button,li,div,span').forEach(function(el){" +
+            "var t=(el.innerText||'').trim();" +
+            "if(t.indexOf('$target')>=0&&t.length<bestLen){best=el;bestLen=t.length;}});" +
+            "if(best)best.click();})();"
+        web.evaluateJavascript(js, null)
+    }
+
 
     /** 找页面里最大的二维码图（img 或 canvas），转 dataURL 交 Bridge 保存。 */
     private fun saveQr() {
@@ -216,140 +287,206 @@ class WebLoginActivity : Activity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /**
-     * 抓课表：正方课表是网格表，星期在列头、节次在行头、课程在交叉单元格里
-     * （含课程名、(1-2节)第8周、教室、教师），旧版按行找“星期一”必然漏掉。
-     * 这里在页面里展开 rowspan/colspan 成网格，按列头星期 + 行头节次解析每个
-     * 单元格，递归进 iframe；同时把原始行文本带回做成绩/列表视图兜底。
+     * 抓课表，两种正方视图都认：列表视图 星期|节次(1-2，不带“节”字)|课表信息（课程名/周数：/上课地点：/教师：），星期常 rowspan 合并；网格视图 星期在列头、节次在行头、课程在交叉单元格。页面里展开 rowspan/colspan 成网格解析，递归进 iframe，同时把原始行文本带回做成绩识别和 Kotlin 侧兜底解析。解析 JS 已用模拟正方页面（列表+网格）离线测试通过。
      */
     private fun grabPage() {
         val js = """
             (function(){
-              var courses=[], seen={}, rows=[];
-              function docsOf(doc,out){
-                out.push(doc);
-                doc.querySelectorAll('iframe,frame').forEach(function(f){
-                  try{ if(f.contentDocument) docsOf(f.contentDocument,out); }catch(e){}
-                });
-                return out;
-              }
-              function txt(el){ return ((el.innerText||el.textContent||'')+'').replace(/ /g,' '); }
-              function lines(s){
-                return s.split(/\n+/).map(function(x){
-                  return x.replace(/[-]/g,'').trim().replace(/\s+/g,' ');
-                }).filter(function(x){ return x.length>0; });
-              }
-              function weekdayOf(s){
-                var m=s.replace(/\s/g,'').match(/(?:星期|周)([一二三四五六日天])/);
-                if(!m) return 0;
-                var i='一二三四五六日天'.indexOf(m[1])+1;
-                return i>7?7:i;
-              }
-              function parseBlock(text, weekday, rowSection, rowspan){
-                var ls=lines(text);
-                if(ls.length===0) return;
-                var joined=ls.join(' ');
-                var sec=joined.match(/(\d+)\s*[-~至]\s*(\d+)\s*节/) ||
-                        joined.match(/第\s*(\d+)\s*节/);
-                var wk=joined.match(/(?:第)?(\d+(?:\s*[-,，、]\s*\d+)*)\s*周(\s*[（(][单双][)）])?/);
-                if(!sec && !wk) return;
-                var secLine=-1;
-                for(var i=0;i<ls.length;i++){
-                  if(/节|周/.test(ls[i]) && /\d/.test(ls[i])){ secLine=i; break; }
-                }
-                var name=ls[0].replace(/^【[^】]*】/,'')
-                  .replace(/\s*[（(]\d+\s*[-~至]\s*\d+\s*节.*$/,'')
-                  .replace(/\s*第?\d+(?:\s*[-,，、]\s*\d+)*\s*周.*$/,'').trim();
-                if(!name || name.length<2 || /星期|节次|时间段|课程名称/.test(name)) return;
-                var start=sec?parseInt(sec[1]):rowSection;
-                if(!start) return;
-                var end=sec&&sec[2]?parseInt(sec[2]):start+Math.max(1,rowspan||1)-1;
-                var weeks=wk?(wk[1].replace(/\s/g,'')+'周'+(wk[2]?wk[2].replace(/\s/g,''):'')):'';
-                var rest=secLine>=0?ls.slice(secLine+1):[];
-                rest=rest.filter(function(x){
-                  return !/学院|学部|系$|待筛选|已选上/.test(x);
-                });
-                var room=rest.length>0?rest[0]:'';
-                var teacher=rest.length>1?rest[1]:'';
-                if(teacher.length>8) teacher='';
-                var key=[weekday,start,end,name,weeks,room].join('|');
-                if(seen[key]) return;
-                seen[key]=1;
-                courses.push({name:name,teacher:teacher,room:room,weekday:weekday,
-                              start:start,end:end,weeks:weeks});
-              }
-              docsOf(document,[]).forEach(function(doc){
-                doc.querySelectorAll('table').forEach(function(table){
-                  var grid=[];
-                  var trs=table.querySelectorAll('tr');
-                  for(var r=0;r<trs.length;r++){
-                    grid[r]=grid[r]||[];
-                    var cells=trs[r].cells||[];
-                    var rowTexts=[];
-                    var c=0;
-                    for(var i=0;i<cells.length;i++){
-                      while(grid[r][c]) c++;
-                      var cell=cells[i];
-                      var rs=cell.rowSpan||1, cs=cell.colSpan||1;
-                      for(var dr=0;dr<rs;dr++){
-                        grid[r+dr]=grid[r+dr]||[];
-                        for(var dc=0;dc<cs;dc++)
-                          grid[r+dr][c+dc]={el:cell,origin:(dr===0&&dc===0),rs:rs};
-                      }
-                      rowTexts.push(txt(cell).trim().replace(/\s+/g,' '));
-                      c+=cs;
-                    }
-                    if(rowTexts.join('').length>0) rows.push(rowTexts);
-                  }
-                  var headerRow=-1, colWeekday={}, best=0;
-                  for(var r2=0;r2<grid.length;r2++){
-                    var map={}, cnt=0;
-                    for(var c2=0;c2<(grid[r2]||[]).length;c2++){
-                      var e=grid[r2][c2];
-                      if(e&&e.origin){
-                        var w=weekdayOf(txt(e.el));
-                        if(w){ map[c2]=w; cnt++; }
-                      }
-                    }
-                    if(cnt>best){ best=cnt; headerRow=r2; colWeekday=map; }
-                  }
-                  if(best<3) return;
-                  var minCol=Math.min.apply(null,Object.keys(colWeekday).map(Number));
-                  for(var r3=headerRow+1;r3<grid.length;r3++){
-                    var rowSection=0;
-                    for(var c3=0;c3<minCol;c3++){
-                      var he=grid[r3]&&grid[r3][c3];
-                      if(he){
-                        var hm=txt(he.el).trim().match(/^(\d{1,2})(?:\s*[-~至]\s*\d{1,2})?$/);
-                        if(hm) rowSection=parseInt(hm[1]);
-                      }
-                    }
-                    Object.keys(colWeekday).forEach(function(colKey){
-                      var col=Number(colKey);
-                      var entry=grid[r3]&&grid[r3][col];
-                      if(!entry||!entry.origin) return;
-                      var cell=entry.el;
-                      var blocks=[];
-                      cell.querySelectorAll('div').forEach(function(d){
-                        var t=txt(d);
-                        if(!/节|周/.test(t)||!/\d/.test(t)) return;
-                        var inner=false;
-                        d.querySelectorAll('div').forEach(function(sub){
-                          if(/节|周/.test(txt(sub))) inner=true;
-                        });
-                        if(!inner) blocks.push(t);
-                      });
-                      if(blocks.length===0) blocks=[txt(cell)];
-                      blocks.forEach(function(b){
-                        b.split(/-{3,}|—{2,}/).forEach(function(part){
-                          parseBlock(part,colWeekday[col],rowSection,entry.rs);
-                        });
-                      });
-                    });
-                  }
-                });
-              });
-              UnnBridge.onGrab(JSON.stringify({courses:courses,rows:rows}),
-                               document.title, location.href);
+            var courses=[], seen={}, rows=[];
+            function docsOf(doc,out){
+            out.push(doc);
+            doc.querySelectorAll('iframe,frame').forEach(function(f){
+            try{ if(f.contentDocument) docsOf(f.contentDocument,out);}catch(e){}
+            });
+            return out;
+            }
+            function txt(el){ return ((el.innerText||el.textContent||'')+'').replace(/ /g,' ');}
+            function lines(s){
+            return s.split(/\n+/).map(function(x){
+            return x.replace(/[-]/g,'').trim().replace(/\s+/g,' ');
+            }).filter(function(x){ return x.length>0;});
+            }
+            function weekdayOf(s){
+            var m=s.replace(/\s/g,'').match(/(?:星期|周)([一二三四五六日天])/);
+            if(!m) return 0;
+            var i='一二三四五六日天'.indexOf(m[1])+1;
+            return i>7?7:i;
+            }
+            function cleanName(s){
+            return (s||'').replace(/[-]/g,'')
+            .replace(/^]*】/,'')
+            .replace(/\s*[（(]\d+\s*[-~至]\s*\d+\s*节.*$/,'')
+            .replace(/\s*第?\d+(?:\s*[-,，、]\s*\d+)*\s*周.*$/,'')
+            .replace(/\s+/g,' ').trim();
+            }
+            function addCourse(name,teacher,room,weekday,start,end,weeks){
+            name=cleanName(name);
+            if(!name||name.length<2||name.length>40) return;
+            if(/星期|节次|时间段|课表信息|课程名称/.test(name)) return;
+            if(!weekday||weekday<1||weekday>7||!start||start<1||start>20) return;
+            if(!end||end<start) end=start;
+            var key=[weekday,start,end,name,weeks,room].join('|');
+            if(seen[key]) return;
+            seen[key]=1;
+            courses.push({name:name,teacher:(teacher||'').trim(),room:(room||'').trim(),
+            weekday:weekday,start:start,end:end,weeks:(weeks||'').trim()});
+            }
+            function parseInfo(text){
+            var ls=lines(text);
+            if(ls.length===0) return null;
+            var joined=ls.join(' ');
+            var weeks='';
+            var wm=joined.match(/周数\s*[:：]\s*([0-9][0-9,\-，、\s]*周(?:\s*[（(][单双][)）])?(?:\s*[,，、]\s*[0-9][0-9\-]*\s*周(?:\s*[（(][单双][)）])?)*)/);
+            if(wm) weeks=wm[1].replace(/\s+/g,'');
+            else{
+            var wm2=joined.match(/(?:第)?(\d+(?:\s*[-,，、]\s*\d+)*)\s*周(\s*[（(][单双][)）])?/);
+            if(wm2) weeks=wm2[1].replace(/\s/g,'')+'周'+(wm2[2]?wm2[2].replace(/\s/g,''):'');
+            }
+            var room='',teacher='';
+            var rm=joined.match(/上课地点\s*[:：]\s*(.+?)(?=\s*(?:教师|教学班|校区|上课时间|周数)\s*[:：]|$)/);
+            if(rm) room=rm[1].trim();
+            var tm=joined.match(/教师\s*[:：]\s*(.+?)(?=\s*(?:教学班|校区|上课地点|周数)\s*[:：]|$)/);
+            if(tm) teacher=tm[1].trim();
+            var name='';
+            if(/周数\s*[:：]/.test(joined)){
+            var before=joined.split(/周数\s*[:：]/)[0].trim();
+            var parts=before.split(/(?:上课地点|教师|教学班|校区)\s*[:：][^]*/);
+            name=parts[parts.length-1].trim();
+            }else{
+            name=ls[0];
+            if(!room||!teacher){
+            var secLine=-1;
+            for(var i=0;i<ls.length;i++){
+            if(/节|周/.test(ls[i])&&/\d/.test(ls[i])){ secLine=i; break;}
+            }
+            var rest=secLine>=0?ls.slice(secLine+1):[];
+            rest=rest.filter(function(x){ return!/学院|学部|系$|待筛选|已选上/.test(x);});
+            if(!room&&rest.length>0) room=rest[0];
+            if(!teacher&&rest.length>1&&rest[1].length<=8) teacher=rest[1];
+            }
+            }
+            return {name:name,weeks:weeks,room:room,teacher:teacher,joined:joined};
+            }
+            function parseBlock(text,weekday,rowSection,rowspan){
+            var info=parseInfo(text);
+            if(!info) return;
+            var sec=info.joined.match(/(\d+)\s*[-~至]\s*(\d+)\s*节/) ||
+            info.joined.match(/第\s*(\d+)\s*节/);
+            if(!sec&&!info.weeks) return;
+            var start=sec?parseInt(sec[1]):rowSection;
+            var end=sec&&sec[2]?parseInt(sec[2]):start+Math.max(1,rowspan||1)-1;
+            addCourse(info.name,info.teacher,info.room,weekday,start,end,info.weeks);
+            }
+            function blocksOf(cell){
+            var ls=lines(txt(cell));
+            var starts=[];
+            for(var i=0;i<ls.length;i++){
+            if(/周数\s*[:：]/.test(ls[i])||/\d+\s*[-~至]\s*\d+\s*节.*周/.test(ls[i])){
+            var st=i;
+            if(i>0&&!/周数\s*[:：]|上课地点\s*[:：]|教师\s*[:：]|教学班/.test(ls[i-1])) st=i-1;
+            if(starts.length===0||st>starts[starts.length-1]) starts.push(st);
+            }
+            }
+            if(starts.length<=1) return [txt(cell)];
+            starts[0]=0;
+            var blocks=[];
+            for(var k=0;k<starts.length;k++){
+            var end=k+1<starts.length?starts[k+1]:ls.length;
+            blocks.push(ls.slice(starts[k],end).join('\n'));
+            }
+            return blocks;
+            }
+            function parseListRow(rowTexts,rowCells){
+            var weekday=0,start=0,end=0,infoIdx=-1,infoLen=0;
+            for(var i=0;i<rowTexts.length;i++){
+            var t=rowTexts[i].trim();
+            if(!weekday&&/^(?:星期|周)[一二三四五六日天]$/.test(t.replace(/\s/g,'')))
+            weekday=weekdayOf(t);
+            var sm=t.match(/^(?:第)?(\d{1,2})\s*[-~至]\s*(\d{1,2})\s*节?$/) ||
+            t.match(/^第\s*(\d{1,2})\s*节$/);
+            if(!start&&sm){ start=parseInt(sm[1]); end=sm[2]?parseInt(sm[2]):start;}
+            if(t.length>infoLen&&/周/.test(t)){ infoLen=t.length; infoIdx=i;}
+            }
+            if(!weekday||!start||infoIdx<0) return;
+            var cell=rowCells[infoIdx];
+            var blocks=cell?blocksOf(cell):[rowTexts[infoIdx]];
+            blocks.forEach(function(b){
+            var info=parseInfo(b);
+            if(info&&info.weeks)
+            addCourse(info.name,info.teacher,info.room,weekday,start,end,info.weeks);
+            });
+            }
+            docsOf(document,[]).forEach(function(doc){
+            doc.querySelectorAll('table').forEach(function(table){
+            var grid=[];
+            var trs=table.querySelectorAll('tr');
+            for(var r=0;r<trs.length;r++){
+            grid[r]=grid[r]||[];
+            var cells=trs[r].cells||[];
+            var rowTexts=[];
+            var c=0;
+            for(var i=0;i<cells.length;i++){
+            while(grid[r][c]) c++;
+            var cell=cells[i];
+            var rs=cell.rowSpan||1, cs=cell.colSpan||1;
+            for(var dr=0;dr<rs;dr++){
+            grid[r+dr]=grid[r+dr]||[];
+            for(var dc=0;dc<cs;dc++)
+            grid[r+dr][c+dc]={el:cell,origin:(dr===0&&dc===0),rs:rs};
+            }
+            rowTexts.push(txt(cell).trim().replace(/\s+/g,' '));
+            c+=cs;
+            }
+            if(rowTexts.join('').length>0) rows.push(rowTexts);
+            }
+            var headerRow=-1,colWeekday={},best=0;
+            for(var r2=0;r2<grid.length;r2++){
+            var map={},cnt=0;
+            for(var c2=0;c2<(grid[r2]||[]).length;c2++){
+            var e=grid[r2][c2];
+            if(e&&e.origin){
+            var w=weekdayOf(txt(e.el));
+            if(w){ map[c2]=w; cnt++;}
+            }
+            }
+            if(cnt>best){ best=cnt; headerRow=r2; colWeekday=map;}
+            }
+            if(best>=3){
+            var minCol=Math.min.apply(null,Object.keys(colWeekday).map(Number));
+            for(var r3=headerRow+1;r3<grid.length;r3++){
+            var rowSection=0;
+            for(var c3=0;c3<minCol;c3++){
+            var he=grid[r3]&&grid[r3][c3];
+            if(he){
+            var hm=txt(he.el).trim().match(/^(\d{1,2})(?:\s*[-~至]\s*\d{1,2})?$/);
+            if(hm) rowSection=parseInt(hm[1]);
+            }
+            }
+            Object.keys(colWeekday).forEach(function(colKey){
+            var col=Number(colKey);
+            var entry=grid[r3]&&grid[r3][col];
+            if(!entry||!entry.origin) return;
+            blocksOf(entry.el).forEach(function(b){
+            b.split(/-{3,}|—{2,}/).forEach(function(part){
+            parseBlock(part,colWeekday[col],rowSection,entry.rs);
+            });
+            });
+            });
+            }
+            }
+            for(var r4=0;r4<grid.length;r4++){
+            var texts=[],cellsArr=[];
+            for(var c4=0;c4<(grid[r4]||[]).length;c4++){
+            var en=grid[r4][c4];
+            texts.push(en?txt(en.el).trim().replace(/\s+/g,' '):'');
+            cellsArr.push(en?en.el:null);
+            }
+            parseListRow(texts,cellsArr);
+            }
+            });
+            });
+            UnnBridge.onGrab(JSON.stringify({courses:courses,rows:rows}),
+            document.title, location.href);
             })();
         """.trimIndent()
         web.evaluateJavascript(js, null)
@@ -403,9 +540,11 @@ class WebLoginActivity : Activity() {
                     if (courses.isEmpty() && grades.isEmpty()) {
                         Toast.makeText(
                             this@WebLoginActivity,
-                            "本页没识别到课表/成绩，先登录进入「个人课表查询」再导入",
+                            if (autoMode) "已到课表页但没识别到课表，选好学年学期点查询后，再点右上「导入本页课表」"
+                            else "本页没识别到课表/成绩，先登录进入「个人课表查询」再导入",
                             Toast.LENGTH_LONG
                         ).show()
+                        autoMode = false
                         return@runOnUiThread
                     }
                     if (courses.isNotEmpty()) {
@@ -427,35 +566,51 @@ class WebLoginActivity : Activity() {
         }
     }
 
-    /** 识别一行课表：含周几/节次信息时提取课程名、教师、教室、周次。 */
-    private fun parseCourse(cells: List<String>): Course? {
-        val joined = cells.joinToString(" ")
-        val weekday = when {
-            joined.contains("周一") || joined.contains("星期一") -> 1
-            joined.contains("周二") || joined.contains("星期二") -> 2
-            joined.contains("周三") || joined.contains("星期三") -> 3
-            joined.contains("周四") || joined.contains("星期四") -> 4
-            joined.contains("周五") || joined.contains("星期五") -> 5
-            joined.contains("周六") || joined.contains("星期六") -> 6
-            joined.contains("周日") || joined.contains("星期日") || joined.contains("星期天") -> 7
-            else -> return null
-        }
-        val section = Regex("""(\d+)\s*[-~至]\s*(\d+)\s*节""").find(joined)
-            ?: Regex("""第\s*(\d+)\s*节""").find(joined) ?: return null
-        val start = section.groupValues[1].toInt()
-        val end = section.groupValues.getOrNull(2)?.toIntOrNull() ?: start
-        val name = cells.firstOrNull { it.length in 2..30 && !it.contains("周") && !it.contains("节") }
-            ?: return null
-        if (name.contains("课程") && name.length < 6) return null
-        val weeks = Regex("""[\d,\-，]+周(\([单双]\))?""").find(joined)?.value ?: ""
-        val room = cells.firstOrNull {
-            it.contains("教室") || Regex("""[A-Za-z]?\d{3,4}""").matches(it)
-        } ?: ""
-        val teacher = cells.firstOrNull {
-            it.length in 2..4 && it.all { ch -> ch in '一'..'鿿' } && it != name
-        } ?: ""
-        return Course(name, teacher, room, weekday, start, end, weeks, "sync")
-    }
+/** 识别一行课表（JS 没解析到时的兜底）：认列表视图的周数/上课地点/教师标签。 */
+private fun parseCourse(cells: List<String>): Course? {
+val joined = cells.joinToString(" ")
+val weekday = when {
+joined.contains("星期一") || joined.contains("周一") -> 1
+joined.contains("星期二") || joined.contains("周二") -> 2
+joined.contains("星期三") || joined.contains("周三") -> 3
+joined.contains("星期四") || joined.contains("周四") -> 4
+joined.contains("星期五") || joined.contains("周五") -> 5
+joined.contains("星期六") || joined.contains("周六") -> 6
+joined.contains("星期日") || joined.contains("星期天") || joined.contains("周日") -> 7
+else -> return null
+}
+val section = Regex("""(\d+)\s*[-~至]\s*(\d+)\s*节""").find(joined)
+?: cells.firstNotNullOfOrNull {
+Regex("""^(?:第)?(\d{1,2})\s*[-~至]\s*(\d{1,2})节?$""").find(it.trim())
+}
+?: Regex("""第\s*(\d+)\s*节""").find(joined)?: return null
+val start = section.groupValues[1].toInt()
+val end = section.groupValues.getOrNull(2)?.toIntOrNull()?: start
+val info = cells.maxByOrNull { it.length}?: return null
+val name = if (info.contains("周数")) {
+info.substringBefore("周数").trim().trimEnd('：', ':')
+.substringAfterLast(' ').removePrefix("").trim()
+} else {
+cells.firstOrNull {
+it.length in 2..30 &&!it.contains("周") &&!it.contains("节") &&
+!it.contains("星期")
+}?: return null
+}
+if (name.length < 2 || name.contains("课表信息") || name.contains("课程名称")) return null
+val weeks = Regex(
+"""周数\s*[:：]\s*([0-9][0-9,\-，、\s]*周(?:\s*[（(][单双][)）])?(?:\s*[,，、]\s*[0-9][0-9\-]*\s*周(?:\s*[（(][单双][)）])?)*)"""
+).find(joined)?.groupValues?.get(1)?.replace(Regex("""\s"""), "")
+?: Regex("""[\d,\-，]+周(\([单双]\))?""").find(joined)?.value?: ""
+val room = Regex("""上课地点\s*[:：]\s*(.+?)(?=\s*(?:教师|教学班|校区)\s*[:：]|$)""")
+.find(joined)?.groupValues?.get(1)?.trim()
+?: cells.firstOrNull { it.contains("教室")}?: ""
+val teacher = Regex("""教师\s*[:：]\s*(.+?)(?=\s*(?:教学班|校区|上课地点)\s*[:：]|$)""")
+.find(joined)?.groupValues?.get(1)?.trim()
+?: cells.firstOrNull {
+it.length in 2..4 && it.all { ch -> ch in '一'..'鿿'} && it!= name
+}?: ""
+return Course(name, teacher, room, weekday, start, end, weeks, "sync")
+}
 
     /** 识别一行成绩：含数字分数且有课程名。 */
     private fun parseGrade(cells: List<String>): Grade? {

@@ -18,6 +18,7 @@
 1. 打开本仓库的 **Releases** 页面
 2. 下载 `unn-timetable.apk`
 3. 手机上点开安装（需要允许「安装未知应用」）
+4. 之后有新版不用再来网页下载：App 启动会自动检查更新，也可在「我的」里点「检查更新」，应用内下载安装
 
 自动打包配置在 `docs/build-apk.yml.txt`：在 GitHub 网页端新建文件 `.github/workflows/build-apk.yml`，把该文件内容粘贴进去提交，之后每次更新代码都会自动打包 APK 并更新到 Releases 的 `latest` 版本。（Muse 的 GitHub App 没有 workflows 权限，所以这一步需要仓库主人手动建一次。）
 
@@ -66,3 +67,5 @@ app/src/main/java/cn/unn/timetable/
 ## License
 
 MIT
+
+维护者发版注意：每次发版同时递增 `app/build.gradle.kts` 的 versionCode/versionName 和根目录 `version.json`，应用内更新靠它判断新版。
