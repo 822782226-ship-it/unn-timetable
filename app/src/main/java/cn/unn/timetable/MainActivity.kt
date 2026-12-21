@@ -1,11 +1,14 @@
 package cn.unn.timetable
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -28,7 +31,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /**
- * 南院课表：取件码 / 课表 / 学分 / 考试 / 生活。
+ * 南院课表：取件码 / 课表 / 生活。
  * 体验对照超级课程表与 WakeUp：周课表日期行+节次时间+跨节合并彩色块、
  * 左右滑切周、点周次选周、今日时间线、课程详情/编辑、空教室参考。
  * 纯原生 View 程序化 UI，无第三方依赖，浅色风格。
@@ -39,14 +42,15 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
-    private var tab = 1 // 0取件码 1课表 2学分 3考试 4生活
+    private var tab = 1 // 0取件码 1课表 2生活
     private val tabButtons = mutableListOf<Button>()
 
     /** 周课表正在看的周；null 表示跟随当前周。 */
     private var viewedWeek: Int? = null
     private var showNonCurrent = false
     private var freeSection = 1
-    private var gradeQuery = ""
+    private var smsScanning = false
+    private var lastSmsScanAt = 0L
 
     private val bg = Color.parseColor("#FFF8E7")
     private val ink = Color.parseColor("#2B2B2B")
@@ -73,6 +77,27 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::content.isInitialized) render()
+        // 已授权短信时，回到 App 自动补扫一遍（新短信另有广播实时提取）
+        maybeAutoScanSms()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != SMS_PERMISSION_REQUEST) return
+        if (grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            toast("已授权，正在扫描短信提取取件码")
+            scanSmsPickup(manual = true)
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("没拿到短信权限")
+                .setMessage("不授权就不能自动读短信提取取件码。" +
+                    "可以再点「短信自动提取」授权，或用「粘贴短信提取」手动粘贴。")
+                .setPositiveButton("知道了", null)
+                .show()
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -150,7 +175,7 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(6), dp(6), dp(10))
             elevation = dp(8).toFloat()
         }
-        val labels = listOf("取件码", "课表", "学分", "考试", "生活")
+        val labels = listOf("取件码", "课表", "生活")
         labels.forEachIndexed { index, label ->
             val btn = Button(this).apply {
                 text = label
@@ -161,6 +186,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     tab = index
                     render()
+                    if (index == 0) maybeAutoScanSms()
                 }
             }
             tabButtons.add(btn)
@@ -180,8 +206,6 @@ class MainActivity : Activity() {
         when (tab) {
             0 -> renderHome()
             1 -> renderWeek()
-            2 -> renderCredits()
-            3 -> renderExams()
             else -> renderMine()
         }
     }
@@ -369,8 +393,8 @@ class MainActivity : Activity() {
         val entries = listOf(
             "周课表" to { tab = 1; render() },
             "空教室" to { tab = 1; viewedWeek = null; render(); showFreeRooms() },
-            "考试" to { tab = 3; render() },
-            "学分成绩" to { tab = 2; render() }
+            "登录导入" to { goImport() },
+            "生活" to { tab = 2; render() }
         )
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -424,12 +448,13 @@ class MainActivity : Activity() {
             tomorrow.forEach { courseCard(it, tomorrowWeek) }
         }
 
-        // 取件码：粘贴短信/通知自动提取（淘宝/拼多多无个人接口，不直连账号）
+        // 取件码：授权后读手机短信自动提取 + 粘贴提取（淘宝/拼多多无个人接口，不直连账号）
         content.addView(text("取件码", 17f, ink, bold = true)
             .apply { setPadding(dp(4), dp(10), 0, dp(4)) })
         content.addView(text(
-            "淘宝、拼多多没有开放个人取件码接口，不能直连你的账号自动同步。" +
-                "收到取件短信/通知后复制粘贴进来，App 自动提取取件码和取件点。",
+            "点「短信自动提取」授权后，App 读取手机里的快递短信自动提取取件码，" +
+                "新取件短信到达也会自动提取。只识别快递/取件类短信，验证码等普通短信跳过，" +
+                "短信内容只在本机处理、不上传。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         // 淘宝/拼多多官方网页入口 + 身份码出示
         val entryRow = LinearLayout(this).apply {
@@ -457,7 +482,7 @@ class MainActivity : Activity() {
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         val pc = card(Color.WHITE)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
-        if (codes.isEmpty()) pc.addView(text("还没有取件码，粘贴短信提取或手动添加", 14f, muted))
+        if (codes.isEmpty()) pc.addView(text("还没有取件码，点短信自动提取或手动添加", 14f, muted))
         codes.forEach { code ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -503,8 +528,15 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        fun pickupTool(label: String, primary: Boolean, action: () -> Unit) {
-            pickupTools.addView(Button(this).apply {
+        val pickupTools2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8) }
+        }
+        fun pickupTool(row: LinearLayout, label: String, primary: Boolean,
+                       action: () -> Unit) {
+            row.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 14f
                 setTextColor(if (primary) Color.WHITE else ink)
                 background = rounded(if (primary) accent else Color.WHITE, 14)
@@ -513,8 +545,9 @@ class MainActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
-        pickupTool("粘贴短信提取", true) { showPastePickup() }
-        pickupTool("手动添加", false) {
+        pickupTool(pickupTools, "短信自动提取", true) { requestSmsPickup() }
+        pickupTool(pickupTools, "粘贴短信提取", false) { showPastePickup() }
+        pickupTool(pickupTools2, "手动添加", false) {
             val input = EditText(this@MainActivity).apply {
                 hint = if (points.isEmpty()) "如 3-2-5012 菜鸟驿站"
                        else "如 3-2-5012 ${points.first()}"
@@ -529,10 +562,99 @@ class MainActivity : Activity() {
                     }
                 }.setNegativeButton("取消", null).show()
         }
-        pickupTool("常用取件点", false) { showPickupPoints() }
+        pickupTool(pickupTools2, "常用取件点", false) { showPickupPoints() }
         content.addView(pickupTools)
+        content.addView(pickupTools2)
     }
 
+
+
+    // ---------- 手机短信自动提取取件码 ----------
+    private fun hasSmsPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** 取件页按钮：没授权先弹系统授权，授权后扫描短信提取。 */
+    private fun requestSmsPickup() {
+        if (hasSmsPermission()) {
+            scanSmsPickup(manual = true)
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("读取短信自动提取取件码")
+                .setMessage("授权后 App 会读取手机里的快递短信，自动提取取件码保存，" +
+                    "新取件短信到达也会自动提取。只识别快递/取件类短信，" +
+                    "验证码等普通短信跳过，短信内容只在本机处理、不上传。")
+                .setPositiveButton("授权") { _, _ ->
+                    requestPermissions(
+                        arrayOf(Manifest.permission.READ_SMS,
+                            Manifest.permission.RECEIVE_SMS),
+                        SMS_PERMISSION_REQUEST)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    /** 已授权时自动补扫（5 分钟内不重复扫，避免反复渲染时重复读短信）。 */
+    private fun maybeAutoScanSms() {
+        if (!::store.isInitialized || smsScanning) return
+        if (!hasSmsPermission()) return
+        if (System.currentTimeMillis() - lastSmsScanAt < 5 * 60 * 1000L) return
+        scanSmsPickup(manual = false)
+    }
+
+    /** 扫描近 30 天收件箱短信，提取取件码合并保存（去重）。 */
+    private fun scanSmsPickup(manual: Boolean) {
+        if (smsScanning) return
+        smsScanning = true
+        lastSmsScanAt = System.currentTimeMillis()
+        thread {
+            var newCount = 0
+            var foundCount = 0
+            var error: String? = null
+            try {
+                val since = System.currentTimeMillis() - 30L * 24 * 3600 * 1000
+                val uri = Uri.parse("content://sms/inbox")
+                    .buildUpon().appendQueryParameter("limit", "500").build()
+                val extracted = linkedSetOf<String>()
+                contentResolver.query(
+                    uri, arrayOf("body", "date"),
+                    "date >= ?", arrayOf(since.toString()), "date DESC"
+                )?.use { cursor ->
+                    val bodyIdx = cursor.getColumnIndex("body")
+                    while (cursor.moveToNext()) {
+                        val body = if (bodyIdx >= 0) cursor.getString(bodyIdx) else null
+                        if (!body.isNullOrBlank()) {
+                            extracted.addAll(parsePickupCodesFromSms(body))
+                        }
+                    }
+                }
+                foundCount = extracted.size
+                val existing = store.pickupCodes.lines().filter { it.isNotBlank() }
+                val merged = (extracted + existing).distinct()
+                newCount = merged.size - existing.size
+                if (newCount > 0) store.pickupCodes = merged.joinToString("\n")
+            } catch (e: SecurityException) {
+                error = "短信权限被拒绝，请在系统设置里允许南院课表读取短信"
+            } catch (e: Exception) {
+                error = "读取短信失败：${e.message ?: "未知错误"}"
+            }
+            runOnUiThread {
+                smsScanning = false
+                when {
+                    error != null -> if (manual) toast(error)
+                    newCount > 0 -> {
+                        toast("短信自动提取到 $newCount 个新取件码")
+                        if (tab == 0) render()
+                    }
+                    manual && foundCount > 0 ->
+                        toast("短信里的 $foundCount 个取件码都已保存")
+                    manual ->
+                        toast("近30天短信里没找到取件码")
+                }
+            }
+        }
+    }
 
     private fun openParcel(platform: String) {
         startActivity(android.content.Intent(this, ParcelWebActivity::class.java)
@@ -1034,182 +1156,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---------- 学分 / 成绩（汇总卡 + 搜索 + 成绩列表） ----------
-    private fun renderCredits() {
-        titleView.text = "学分"
-        val grades = store.loadGrades()
-        val totalCredit = grades.sumOf { it.credit.toDoubleOrNull() ?: 0.0 }
-        val weighted = grades.sumOf {
-            (it.credit.toDoubleOrNull() ?: 0.0) * (it.point.toDoubleOrNull() ?: 0.0)
-        }
-        val gpa = if (totalCredit > 0) weighted / totalCredit else 0.0
-        subtitleView.text = if (grades.isEmpty()) "同步成绩后显示学分与绩点"
-            else "共 ${grades.size} 门课" +
-                if (store.lastSync.isNotEmpty()) " · 上次同步 ${store.lastSync}" else ""
-        if (grades.isEmpty()) {
-            emptyHint("还没有成绩数据。登录教务同步后，这里显示已修学分、平均绩点和每门成绩。",
-                "登录教务同步") { goImport() }
-            return
-        }
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        listOf(
-            "已修学分" to "%.1f".format(totalCredit),
-            "平均绩点" to "%.2f".format(gpa),
-            "课程数" to "${grades.size}"
-        ).forEach { (label, value) ->
-            val c = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = rounded(Color.WHITE, 14)
-                setPadding(dp(8), dp(14), dp(8), dp(14))
-                layoutParams = LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), 0) }
-            }
-            c.addView(text(value, 22f, ink, bold = true).apply { gravity = Gravity.CENTER })
-            c.addView(text(label, 12f, muted).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, 0)
-            })
-            summary.addView(c)
-        }
-        content.addView(summary)
-
-        val searchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        val search = EditText(this).apply {
-            hint = "搜课程名"
-            setText(gradeQuery)
-            background = rounded(Color.WHITE, 12)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        searchRow.addView(search)
-        searchRow.addView(Button(this).apply {
-            text = "搜索"; isAllCaps = false; textSize = 15f
-            setTextColor(Color.WHITE); background = rounded(accent, 12)
-            layoutParams = LinearLayout.LayoutParams(dp(84), dp(48))
-                .apply { leftMargin = dp(8) }
-            setOnClickListener {
-                gradeQuery = search.text.toString().trim()
-                render()
-            }
-        })
-        content.addView(searchRow)
-
-        val shown = grades.filter {
-            gradeQuery.isEmpty() || it.course.contains(gradeQuery)
-        }
-        if (shown.isEmpty()) {
-            emptyHint("没搜到「$gradeQuery」")
-            return
-        }
-        shown.forEach { g ->
-            val scoreNum = g.score.toDoubleOrNull()
-            val scoreColor = when {
-                scoreNum == null -> ink
-                scoreNum >= 90 -> Color.parseColor("#2E9E5B")
-                scoreNum >= 60 -> accent
-                else -> Color.parseColor("#D9534F")
-            }
-            val c = card(Color.WHITE)
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            row.addView(text(g.course, 16f, ink, bold = true).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(text(g.score, 20f, scoreColor, bold = true))
-            c.addView(row)
-            val meta = mutableListOf<String>()
-            if (g.credit.isNotEmpty()) meta.add("${g.credit} 学分")
-            if (g.point.isNotEmpty()) meta.add("绩点 ${g.point}")
-            if (g.term.isNotEmpty()) meta.add(g.term)
-            if (meta.isNotEmpty()) c.addView(text(meta.joinToString(" · "), 13f, muted)
-                .apply { setPadding(0, dp(4), 0, 0) })
-            content.addView(c)
-        }
-    }
-
-    // ---------- 考试（按时间排序 + 倒计时） ----------
-    private fun renderExams() {
-        titleView.text = "考试"
-        subtitleView.text = if (store.lastSync.isNotEmpty())
-            "上次同步 ${store.lastSync}" else "同步后显示考试安排"
-        val exams = store.loadExams()
-        if (exams.isEmpty()) {
-            emptyHint("还没有考试安排。登录教务同步后，学校排考会显示在这里，并自动算倒计时。",
-                "登录教务同步") { goImport() }
-            return
-        }
-        fun examDate(e: Exam): Calendar? {
-            val m = Regex("""(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})""").find(e.time)
-                ?: return null
-            val cal = Calendar.getInstance()
-            cal.set(m.groupValues[1].toInt(), m.groupValues[2].toInt() - 1,
-                m.groupValues[3].toInt(), 0, 0, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            return cal
-        }
-        val today = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }
-        val sorted = exams.sortedBy { examDate(it)?.timeInMillis ?: Long.MAX_VALUE }
-        val upcoming = sorted.count {
-            val d = examDate(it); d == null || d.timeInMillis >= today.timeInMillis
-        }
-        subtitleView.text = "共 ${exams.size} 场 · 还剩 $upcoming 场" +
-            if (store.lastSync.isNotEmpty()) " · 上次同步 ${store.lastSync}" else ""
-        sorted.forEachIndexed { i, e ->
-            val date = examDate(e)
-            val days = if (date == null) null
-                else ((date.timeInMillis - today.timeInMillis) / 86400000L).toInt()
-            val done = days != null && days < 0
-            val c = card(if (done) Color.parseColor("#F1EDE2")
-                         else cardColors[(i + 2) % cardColors.size])
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            row.addView(text(e.course, 17f, if (done) muted else ink, bold = true).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            if (days != null) {
-                row.addView(text(
-                    when {
-                        days < 0 -> "已结束"
-                        days == 0 -> "今天考试"
-                        days == 1 -> "明天考试"
-                        else -> "还有${days}天"
-                    }, 14f, if (done) muted else Color.parseColor("#D9534F"),
-                    bold = true))
-            }
-            c.addView(row)
-            val meta = mutableListOf<String>()
-            if (e.time.isNotEmpty()) meta.add(e.time)
-            if (e.room.isNotEmpty()) meta.add(e.room)
-            if (e.seat.isNotEmpty()) meta.add("座位 ${e.seat}")
-            if (meta.isNotEmpty()) c.addView(text(meta.joinToString(" · "), 13f,
-                Color.parseColor("#5C574C")).apply { setPadding(0, dp(4), 0, 0) })
-            content.addView(c)
-        }
-    }
-
     // ---------- 生活 / 我的 ----------
     private fun renderMine() {
         titleView.text = "生活"
@@ -1217,7 +1163,7 @@ class MainActivity : Activity() {
         val c = card(Color.WHITE)
         c.addView(text("教务导入", 17f, ink, bold = true))
         c.addView(text(
-            "微信扫码或账号密码登录教务，自动导入整学期课表、成绩、考试。",
+            "微信扫码或账号密码登录教务，自动导入整学期课表。",
             13f, muted
         ).apply { setPadding(0, dp(6), 0, dp(12)) })
         c.addView(Button(this).apply {
@@ -1485,4 +1431,8 @@ class MainActivity : Activity() {
 
     private fun toast(s: String) =
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        private const val SMS_PERMISSION_REQUEST = 1001
+    }
 }

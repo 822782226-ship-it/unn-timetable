@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 应用内更新安装 APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 读取手机短信自动提取取件码（用户在取件页点按钮授权，只在本机提取，不上传） -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- 新取件短信到达时自动提取 -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- 保存登录二维码到相册（Android 9 及以下需要，10+ 走 MediaStore 免权限） -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -40,6 +44,14 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_today_info" />
+        </receiver>
+        <receiver
+            android:name=".SmsPickupReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
         </receiver>
         <activity
             android:name=".ParcelWebActivity"

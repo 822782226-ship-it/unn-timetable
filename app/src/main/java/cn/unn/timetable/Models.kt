@@ -100,7 +100,7 @@ fun parsePickupCodes(raw: String): List<String> {
     if (raw.isBlank()) return emptyList()
     val found = linkedSetOf<String>()
     val explicit = Regex(
-        """(?:取件码|取货码|提货码|凭取件码|凭码|验证码)[:：\s]*([A-Za-z0-9][A-Za-z0-9\-]{2,14})""")
+        """(?:取件码|取货码|提货码|凭取件码|凭码|取件验证码)[:：\s]*([A-Za-z0-9][A-Za-z0-9\-]{2,14})""")
     explicit.findAll(raw).forEach { found.add(it.groupValues[1]) }
     Regex("""\b\d{1,3}-\d{1,3}-\d{3,6}\b""").findAll(raw)
         .forEach { found.add(it.value) }
@@ -121,3 +121,19 @@ fun parsePickupCodes(raw: String): List<String> {
     return codes.map { if (suffix.isEmpty()) it else "$it · $suffix" }
 }
 
+
+
+/**
+ * 从手机短信提取取件码：只处理快递/取件类短信，
+ * 验证码、账单、流量等普通短信一律跳过，避免误报和误读隐私短信。
+ * 提取结果只保存在本机。
+ */
+fun parsePickupCodesFromSms(raw: String): List<String> {
+    if (raw.isBlank()) return emptyList()
+    val pickupKeywords = listOf(
+        "取件", "取货", "提货", "快递", "包裹", "驿站", "丰巢",
+        "代收", "菜鸟", "妈妈驿站", "快递柜", "待取", "凭码"
+    )
+    if (pickupKeywords.none { raw.contains(it) }) return emptyList()
+    return parsePickupCodes(raw)
+}
