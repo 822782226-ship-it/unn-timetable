@@ -67,10 +67,11 @@ class WebLoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        val theme = Themes.byId(store.themeId)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#FFF8E7"))
+            setBackgroundColor(theme.bg)
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -84,7 +85,7 @@ class WebLoginActivity : Activity() {
         bar.addView(TextView(this).apply {
             text = "登录教务"
             textSize = 16f
-            setTextColor(Color.parseColor("#2B2B2B"))
+            setTextColor(theme.ink)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setPadding(dp(12), dp(10), 0, 0)
         })
@@ -97,7 +98,7 @@ class WebLoginActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入教务并导入整学期课表，不用手动点。也可切换账号密码登录。页面太小可双指缩放。"
             textSize = 13f
-            setTextColor(Color.parseColor("#8A8578"))
+            setTextColor(theme.muted)
             setPadding(dp(16), 0, dp(16), dp(8))
         })
 

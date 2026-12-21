@@ -53,9 +53,15 @@ fun sectionEnd(section: Int): String =
     SECTION_TIMES.getOrNull(section - 1)?.second ?: ""
 
 /** 如 "08:20-09:50"，跨节取首节开始、末节结束。 */
-fun courseTimeRange(course: Course): String {
-    val s = sectionStart(course.startSection)
-    val e = sectionEnd(course.endSection)
+fun courseTimeRange(course: Course): String =
+    courseTimeRange(course, SECTION_TIMES)
+
+/** 同上，但用用户在设置里改过的上课时间。 */
+fun courseTimeRange(
+    course: Course, times: List<Pair<String, String>>
+): String {
+    val s = times.getOrNull(course.startSection - 1)?.first ?: ""
+    val e = times.getOrNull(course.endSection - 1)?.second ?: ""
     return if (s.isEmpty() || e.isEmpty()) "" else "$s-$e"
 }
 

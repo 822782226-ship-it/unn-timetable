@@ -44,12 +44,13 @@ class ParcelWebActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        val theme = Themes.byId(store.themeId)
         platform = intent.getStringExtra("platform") ?: "taobao"
         val name = if (platform == "pinduoduo") "拼多多" else "淘宝"
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#FFF8E7"))
+            setBackgroundColor(theme.bg)
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -68,7 +69,7 @@ class ParcelWebActivity : Activity() {
         bar.addView(TextView(this).apply {
             text = "$name 包裹"
             textSize = 17f
-            setTextColor(Color.parseColor("#2B2B2B"))
+            setTextColor(theme.ink)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
@@ -94,7 +95,7 @@ class ParcelWebActivity : Activity() {
             text = "提取本页取件码"
             isAllCaps = false; textSize = 15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#FF9F2E"))
+            setBackgroundColor(theme.accent)
             layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
                 .apply { setMargins(dp(2), 0, dp(2), 0) }
             setOnClickListener { extractFromPage() }
@@ -103,7 +104,7 @@ class ParcelWebActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "在官方页面自己登录，App 不保存你的账号密码。看到取件码后点上面按钮提取，或复制短信回取件页粘贴。"
             textSize = 12f
-            setTextColor(Color.parseColor("#8A8578"))
+            setTextColor(theme.muted)
             setPadding(dp(14), 0, dp(14), dp(8))
         })
 

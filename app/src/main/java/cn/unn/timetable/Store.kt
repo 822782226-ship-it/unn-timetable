@@ -120,6 +120,53 @@ class Store(context: Context) {
         get() = prefs.getString("identity_code", "") ?: ""
         set(v) = prefs.edit().putString("identity_code", v).apply()
 
+    /** 个性换肤主题 id，见 Themes。 */
+    var themeId: String
+        get() = prefs.getString("theme_id", "cream") ?: "cream"
+        set(v) = prefs.edit().putString("theme_id", v).apply()
+
+    /** 周课表是否显示非本周课程（设置页开关，与课表页工具按钮同步）。 */
+    var showNonCurrent: Boolean
+        get() = prefs.getBoolean("show_non_current", false)
+        set(v) = prefs.edit().putBoolean("show_non_current", v).apply()
+
+    /** 课表显示节数（8/10/12），有更晚的课时自动撑开。 */
+    var displaySections: Int
+        get() = prefs.getInt("display_sections", 12)
+        set(v) = prefs.edit().putInt("display_sections", v).apply()
+
+    /** 每周起始日：false=周一（默认），true=周日。 */
+    var weekStartSunday: Boolean
+        get() = prefs.getBoolean("week_start_sunday", false)
+        set(v) = prefs.edit().putBoolean("week_start_sunday", v).apply()
+
+    /**
+     * 上课时间（设置页可改）：存 "08:20-09:00,09:10-09:50,..." 共 12 节，
+     * 没改过或格式不对时用 Models 里的南宁学院默认作息。
+     */
+    fun sectionTimes(): List<Pair<String, String>> {
+        val raw = prefs.getString("section_times", "") ?: ""
+        if (raw.isBlank()) return SECTION_TIMES
+        val parsed = raw.split(",").mapNotNull {
+            val parts = it.trim().split("-")
+            if (parts.size == 2 && parts.all { t ->
+                    t.matches(Regex("""\d{1,2}:\d{2}"""))
+                }) parts[0] to parts[1] else null
+        }
+        return if (parsed.size == 12) parsed else SECTION_TIMES
+    }
+
+    fun saveSectionTimes(times: List<Pair<String, String>>) {
+        prefs.edit().putString(
+            "section_times",
+            times.joinToString(",") { "${it.first}-${it.second}" }
+        ).apply()
+    }
+
+    fun resetSectionTimes() {
+        prefs.edit().remove("section_times").apply()
+    }
+
     var lastSync: String
         get() = prefs.getString("last_sync", "") ?: ""
         set(v) = prefs.edit().putString("last_sync", v).apply()

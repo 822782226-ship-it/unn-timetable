@@ -3,6 +3,9 @@ package cn.unn.timetable
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -39,11 +42,15 @@ import kotlin.math.abs
 class MainActivity : Activity() {
 
     private lateinit var store: Store
+    private lateinit var theme: AppTheme
+    private lateinit var rootView: LinearLayout
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var gearBtn: TextView
     private lateinit var content: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
-    private var tab = 1 // 0取件码 1课表 2生活
-    private val tabButtons = mutableListOf<Button>()
+    private var tab = 1 // 0取件码 1课表 2生活 3课表设置
+    private val tabViews = mutableListOf<LinearLayout>()
 
     /** 周课表正在看的周；null 表示跟随当前周。 */
     private var viewedWeek: Int? = null
@@ -52,22 +59,23 @@ class MainActivity : Activity() {
     private var smsScanning = false
     private var lastSmsScanAt = 0L
 
-    private val bg = Color.parseColor("#FFF8E7")
-    private val ink = Color.parseColor("#2B2B2B")
-    private val muted = Color.parseColor("#8A8578")
-    private val accent = Color.parseColor("#FF9F2E")
+    // 全部配色走当前主题（个性换肤），见 Theme.kt
+    private val bg: Int get() = theme.bg
+    private val surface: Int get() = theme.surface
+    private val ink: Int get() = theme.ink
+    private val muted: Int get() = theme.muted
+    private val accent: Int get() = theme.accent
+    private val soft: Int get() = theme.soft
+    private val line: Int get() = theme.line
 
     // 课程块配色：浅底 + 深色顶条（超表同款），同名课程颜色固定
-    private val blockPalette = listOf(
-        "#E3E0FF" to "#8B7CF6", "#FFE3EC" to "#F2799F", "#D9F2E2" to "#4CAF7D",
-        "#FFF0D6" to "#F5A623", "#D9ECFF" to "#4A90D9", "#FFE8D6" to "#F07D3C",
-        "#E2F4F1" to "#2BA8A0", "#F3E2FF" to "#A05CD6"
-    ).map { Color.parseColor(it.first) to Color.parseColor(it.second) }
-    private val cardColors = blockPalette.map { it.first }
+    private val blockPalette: List<Pair<Int, Int>> get() = theme.palette
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        theme = Themes.byId(store.themeId)
+        showNonCurrent = store.showNonCurrent
         freeSection = currentOrNextSection()
         buildShell()
         render()
@@ -102,11 +110,49 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun rounded(color: Int, radiusDp: Int = 16): GradientDrawable =
+    private fun rounded(
+        color: Int, radiusDp: Int = 16, strokeColor: Int? = null
+    ): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != null) setStroke(dp(1), strokeColor)
         }
+
+    /** 主题强调色渐变（今日提醒卡等主视觉）。 */
+    private fun accentGradient(radiusDp: Int = 18): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(theme.accent, theme.accentDark)
+        ).apply { cornerRadius = dp(radiusDp).toFloat() }
+
+    // 上课时间走设置里可改的作息（默认南宁学院作息）
+    private fun sectionStart(section: Int): String =
+        store.sectionTimes().getOrNull(section - 1)?.first ?: ""
+
+    private fun sectionEnd(section: Int): String =
+        store.sectionTimes().getOrNull(section - 1)?.second ?: ""
+
+    private fun courseTimeRange(course: Course): String =
+        courseTimeRange(course, store.sectionTimes())
+
+    /** 换肤即时生效：外壳配色 + 状态栏 + 重绘当前页。 */
+    private fun applyTheme() {
+        if (::rootView.isInitialized) rootView.setBackgroundColor(bg)
+        if (::bottomBar.isInitialized) bottomBar.setBackgroundColor(surface)
+        if (::titleView.isInitialized) titleView.setTextColor(ink)
+        if (::subtitleView.isInitialized) subtitleView.setTextColor(muted)
+        if (::gearBtn.isInitialized) {
+            gearBtn.setTextColor(ink)
+            gearBtn.background = rounded(surface, 20, line)
+        }
+        window.statusBarColor = bg
+        window.navigationBarColor = surface
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            if (theme.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        render()
+    }
 
     // 周课表左右滑切周（学超表/WakeUp 手势）
     private var touchDownX = 0f
@@ -134,13 +180,20 @@ class MainActivity : Activity() {
     }
 
     private fun buildShell() {
-        val root = LinearLayout(this).apply {
+        rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
+        // 顶栏：标题 + 右上设置齿轮（学超表课表设置入口）
         val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(18), dp(16), dp(8))
+        }
+        val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleView = TextView(this).apply {
             textSize = 26f
@@ -152,9 +205,20 @@ class MainActivity : Activity() {
             setTextColor(muted)
             setPadding(0, dp(4), 0, 0)
         }
-        header.addView(titleView)
-        header.addView(subtitleView)
-        root.addView(header)
+        titleCol.addView(titleView)
+        titleCol.addView(subtitleView)
+        header.addView(titleCol)
+        gearBtn = TextView(this).apply {
+            text = "⚙"
+            textSize = 20f
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+            background = rounded(surface, 20, line)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            setOnClickListener { tab = 3; render() }
+        }
+        header.addView(gearBtn)
+        rootView.addView(header)
 
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -164,48 +228,70 @@ class MainActivity : Activity() {
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(24))
+            setPadding(dp(14), dp(8), dp(14), dp(24))
         }
         scroll.addView(content)
-        root.addView(scroll)
+        rootView.addView(scroll)
 
-        val bottom = LinearLayout(this).apply {
+        // 底栏：图标+文字，选中药丸底（学超表底栏）
+        bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.WHITE)
-            setPadding(dp(6), dp(6), dp(6), dp(10))
-            elevation = dp(8).toFloat()
+            setBackgroundColor(surface)
+            setPadding(dp(10), dp(8), dp(10), dp(12))
+            elevation = dp(10).toFloat()
         }
-        val labels = listOf("取件码", "课表", "生活")
-        labels.forEachIndexed { index, label ->
-            val btn = Button(this).apply {
-                text = label
-                textSize = 14f
-                isAllCaps = false
-                background = null
-                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+        val tabs = listOf("📦" to "取件码", "🗓" to "课表", "🌿" to "生活")
+        tabs.forEachIndexed { index, (icon, label) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
+                    .apply { setMargins(dp(4), 0, dp(4), 0) }
                 setOnClickListener {
                     tab = index
                     render()
                     if (index == 0) maybeAutoScanSms()
                 }
             }
-            tabButtons.add(btn)
-            bottom.addView(btn)
+            item.addView(TextView(this).apply {
+                text = icon
+                textSize = 19f
+                gravity = Gravity.CENTER
+            })
+            item.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, 0)
+            })
+            tabViews.add(item)
+            bottomBar.addView(item)
         }
-        root.addView(bottom)
-        setContentView(root)
+        rootView.addView(bottomBar)
+        setContentView(rootView)
+        window.statusBarColor = bg
+        window.navigationBarColor = surface
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            if (theme.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
     }
 
     private fun render() {
-        tabButtons.forEachIndexed { i, btn ->
-            btn.setTextColor(if (i == tab) accent else muted)
-            btn.typeface = if (i == tab) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        tabViews.forEachIndexed { i, item ->
+            val selected = i == tab
+            item.background = if (selected) rounded(soft, 16) else null
+            val label = item.getChildAt(1) as TextView
+            label.setTextColor(if (selected) accent else muted)
+            label.typeface =
+                if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
+        gearBtn.setTextColor(if (tab == 3) accent else ink)
         titleView.setOnClickListener(null)
         content.removeAllViews()
         when (tab) {
             0 -> renderHome()
             1 -> renderWeek()
+            3 -> renderSettings()
             else -> renderMine()
         }
     }
@@ -237,7 +323,7 @@ class MainActivity : Activity() {
     /** 现在正在上/下一节是第几节（空教室默认选节用）。 */
     private fun currentOrNextSection(): Int {
         val now = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date())
-        for ((i, t) in SECTION_TIMES.withIndex()) {
+        for ((i, t) in store.sectionTimes().withIndex()) {
             if (now <= t.second) return i + 1
         }
         return 1
@@ -245,11 +331,28 @@ class MainActivity : Activity() {
 
     private fun card(color: Int): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(color)
+        background = rounded(color, 18, line)
+        elevation = dp(2).toFloat()
         setPadding(dp(16), dp(14), dp(16), dp(14))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(10) }
+        ).apply { bottomMargin = dp(12) }
+    }
+
+    /** 分区标题：主题色小竖条 + 粗体字。 */
+    private fun sectionTitle(s: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(12), 0, dp(8))
+        }
+        row.addView(View(this).apply {
+            background = rounded(accent, 3)
+            layoutParams = LinearLayout.LayoutParams(dp(4), dp(18))
+                .apply { rightMargin = dp(8) }
+        })
+        row.addView(text(s, 17f, ink, bold = true))
+        content.addView(row)
     }
 
     private fun text(s: String, size: Float, color: Int = ink, bold: Boolean = false) =
@@ -261,7 +364,7 @@ class MainActivity : Activity() {
         }
 
     private fun emptyHint(s: String, actionLabel: String? = null, action: (() -> Unit)? = null) {
-        val c = card(Color.WHITE)
+        val c = card(surface)
         c.addView(text(s, 15f, muted))
         if (actionLabel != null && action != null) {
             c.addView(Button(this).apply {
@@ -333,7 +436,7 @@ class MainActivity : Activity() {
         if (range.isNotEmpty()) meta.add(range)
         if (course.teacher.isNotEmpty()) meta.add(course.teacher)
         if (course.weeks.isNotEmpty()) meta.add(course.weeks)
-        c.addView(text(meta.joinToString(" · "), 13f, Color.parseColor("#5C574C")).apply {
+        c.addView(text(meta.joinToString(" · "), 13f, muted).apply {
             setPadding(0, dp(4), 0, 0)
         })
         c.setOnClickListener { showCourseDetail(course, week) }
@@ -355,7 +458,8 @@ class MainActivity : Activity() {
         // 下一节课提醒卡
         val now = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date())
         val next = today.firstOrNull { sectionEnd(it.endSection) >= now }
-        val hero = card(if (next != null) accent else Color.WHITE)
+        val hero = card(if (next != null) accent else surface)
+        if (next != null) hero.background = accentGradient()
         if (next == null) {
             hero.addView(text(
                 if (all.isEmpty()) "还没导入课表" else "今天的课上完了 🎉",
@@ -405,7 +509,7 @@ class MainActivity : Activity() {
         entries.forEach { (label, action) ->
             grid.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 15f
-                setTextColor(ink); background = rounded(Color.WHITE, 14)
+                setTextColor(ink); background = rounded(surface, 14, line)
                 layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
                     .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { action() }
@@ -413,14 +517,13 @@ class MainActivity : Activity() {
         }
         content.addView(grid)
 
-        content.addView(text("今日课程", 17f, ink, bold = true)
-            .apply { setPadding(dp(4), dp(6), 0, dp(8)) })
+        sectionTitle("今日课程")
         if (today.isEmpty()) {
             emptyHint(if (all.isEmpty()) "课表是空的，先导入吧。" else "今天没课 🎉")
         } else {
             today.forEach { course ->
                 val done = sectionEnd(course.endSection) < now
-                val c = card(if (done) Color.parseColor("#F1EDE2")
+                val c = card(if (done) theme.ghost
                              else blockColors(course).first)
                 val title = course.name +
                     if (course.room.isNotEmpty()) " @${course.room}" else ""
@@ -443,14 +546,12 @@ class MainActivity : Activity() {
             it.weekday == tomorrowWd && courseInWeek(it, tomorrowWeek)
         }.sortedBy { it.startSection }
         if (tomorrow.isNotEmpty()) {
-            content.addView(text("明日预告", 17f, ink, bold = true)
-                .apply { setPadding(dp(4), dp(10), 0, dp(8)) })
+            sectionTitle("明日预告")
             tomorrow.forEach { courseCard(it, tomorrowWeek) }
         }
 
         // 取件码：授权后读手机短信自动提取 + 粘贴提取（淘宝/拼多多无个人接口，不直连账号）
-        content.addView(text("取件码", 17f, ink, bold = true)
-            .apply { setPadding(dp(4), dp(10), 0, dp(4)) })
+        sectionTitle("取件码")
         content.addView(text(
             "点「短信自动提取」授权后，App 读取手机里的快递短信自动提取取件码，" +
                 "新取件短信到达也会自动提取。只识别快递/取件类短信，验证码等普通短信跳过，" +
@@ -480,7 +581,7 @@ class MainActivity : Activity() {
             "淘宝/拼多多在官方页面自己登录查看包裹（支持二维码登录），App 不保存账号密码；" +
                 "身份码自己填写后生成条形码大图出示。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
-        val pc = card(Color.WHITE)
+        val pc = card(surface)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
         if (codes.isEmpty()) pc.addView(text("还没有取件码，点短信自动提取或手动添加", 14f, muted))
         codes.forEach { code ->
@@ -505,7 +606,7 @@ class MainActivity : Activity() {
             })
             row.addView(Button(this).apply {
                 text = "二维码"; isAllCaps = false; textSize = 13f
-                setTextColor(ink); background = rounded(Color.parseColor("#F5F0E2"), 10)
+                setTextColor(ink); background = rounded(soft, 10)
                 layoutParams = LinearLayout.LayoutParams(dp(76), dp(42))
                 setOnClickListener {
                     // 只编码取件码本体（去掉取件点后缀）
@@ -539,7 +640,7 @@ class MainActivity : Activity() {
             row.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 14f
                 setTextColor(if (primary) Color.WHITE else ink)
-                background = rounded(if (primary) accent else Color.WHITE, 14)
+                background = rounded(if (primary) accent else surface, 14, if (primary) null else line)
                 layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
                     .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { action() }
@@ -695,7 +796,8 @@ class MainActivity : Activity() {
             setImageBitmap(bmp)
             layoutParams = LinearLayout.LayoutParams(imgW, imgH)
         })
-        layout.addView(text(content.chunked(4).joinToString(" "), 20f, ink, bold = true)
+        layout.addView(text(content.chunked(4).joinToString(" "), 20f,
+            Color.parseColor("#222222"), bold = true)
             .apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, 0)
@@ -744,12 +846,14 @@ class MainActivity : Activity() {
             setImageBitmap(bmp)
             layoutParams = LinearLayout.LayoutParams(imgW, (imgW * 0.42).toInt())
         })
-        layout.addView(text(saved.chunked(4).joinToString(" "), 22f, ink, bold = true)
+        layout.addView(text(saved.chunked(4).joinToString(" "), 22f,
+            Color.parseColor("#222222"), bold = true)
             .apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(14), 0, 0)
             })
-        layout.addView(text("出示给驿站扫码取件", 13f, muted).apply {
+        layout.addView(text("出示给驿站扫码取件", 13f,
+            Color.parseColor("#8A8578")).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -910,7 +1014,7 @@ class MainActivity : Activity() {
             tools.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 13f
                 setTextColor(if (active) Color.WHITE else ink)
-                background = rounded(if (active) accent else Color.WHITE, 12)
+                background = rounded(if (active) accent else surface, 12, if (active) null else line)
                 layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
                     .apply { setMargins(dp(2), 0, dp(2), 0) }
                 setOnClickListener { action() }
@@ -920,7 +1024,9 @@ class MainActivity : Activity() {
         tool("回到本周", active = week == current) { viewedWeek = null; render() }
         tool("下一周 ›") { viewedWeek = (week + 1).coerceAtMost(30); render() }
         tool(if (showNonCurrent) "非本周✓" else "非本周", active = showNonCurrent) {
-            showNonCurrent = !showNonCurrent; render()
+            showNonCurrent = !showNonCurrent
+            store.showNonCurrent = showNonCurrent
+            render()
         }
         tool("＋加课") { showAddCourse() }
         content.addView(tools)
@@ -934,10 +1040,24 @@ class MainActivity : Activity() {
 
         val sectionHeight = dp(58)
         val timeColWidth = dp(46)
+        // 课表显示节数（设置可改）；有更晚的课时自动撑开，不藏课
+        val rows = maxOf(store.displaySections,
+            all.maxOfOrNull { it.endSection } ?: 0).coerceIn(4, 12)
+        // 每周起始日（设置可改）：周日开头时列序为 日一二三四五六
+        val columnOrder =
+            if (store.weekStartSunday) listOf(7, 1, 2, 3, 4, 5, 6)
+            else listOf(1, 2, 3, 4, 5, 6, 7)
+        fun displayDate(wd: Int): Calendar {
+            val c = dateOf(week, wd)
+            if (store.weekStartSunday && wd == 7) {
+                c.add(Calendar.DAY_OF_MONTH, -7)
+            }
+            return c
+        }
 
-        // 日期行：左上角月份 + 星期/日期，今天黑底白字（超表同款）
-        val monday = dateOf(week, 1)
-        val sunday = dateOf(week, 7)
+        // 日期行：左上角月份 + 星期/日期，今天主题色底白字
+        val monday = displayDate(columnOrder.first())
+        val sunday = displayDate(columnOrder.last())
         val dateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -953,8 +1073,8 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 timeColWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
         })
-        for (wd in 1..7) {
-            val date = dateOf(week, wd)
+        for (wd in columnOrder) {
+            val date = displayDate(wd)
             val today = isToday(date)
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -971,7 +1091,7 @@ class MainActivity : Activity() {
                 bold = true).apply {
                 gravity = Gravity.CENTER
                 if (today) {
-                    background = rounded(Color.parseColor("#222222"), 10)
+                    background = rounded(accent, 10)
                     setPadding(dp(8), dp(2), dp(8), dp(2))
                 }
             })
@@ -982,7 +1102,7 @@ class MainActivity : Activity() {
         // 主网格：左侧节次+时间，右侧 7 列，课程跨节合并成一块
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(Color.WHITE, 14)
+            background = rounded(surface, 14, line)
             setPadding(dp(2), dp(6), dp(6), dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -992,7 +1112,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 timeColWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        for (section in 1..12) {
+        for (section in 1..rows) {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -1014,18 +1134,18 @@ class MainActivity : Activity() {
         val otherCourses = if (showNonCurrent)
             all.filter { !courseInWeek(it, week) } else emptyList()
 
-        for (wd in 1..7) {
-            val date = dateOf(week, wd)
+        for (wd in columnOrder) {
+            val date = displayDate(wd)
             val today = isToday(date)
             val column = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    0, sectionHeight * 12, 1f)
-                if (today) setBackgroundColor(Color.parseColor("#FFF3DC"))
+                    0, sectionHeight * rows, 1f)
+                if (today) setBackgroundColor(theme.todayBg)
             }
             // 节次分隔线
-            for (section in 1..12) {
+            for (section in 1..rows) {
                 column.addView(View(this).apply {
-                    setBackgroundColor(Color.parseColor("#F3EEE1"))
+                    setBackgroundColor(line)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
                     ).apply { topMargin = sectionHeight * section - dp(1) }
@@ -1035,7 +1155,7 @@ class MainActivity : Activity() {
             column.setOnTouchListener { _, ev ->
                 if (ev.action == MotionEvent.ACTION_UP) {
                     val section = (ev.y / sectionHeight).toInt() + 1
-                    if (section in 1..12) {
+                    if (section in 1..rows) {
                         showAddCourse(prefillWeekday = wd, prefillSection = section)
                     }
                 }
@@ -1097,7 +1217,7 @@ class MainActivity : Activity() {
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(
-                if (ghost) Color.parseColor("#F1EDE2") else bgColor, 10)
+                if (ghost) theme.ghost else bgColor, 10)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 sectionHeight * (course.endSection - course.startSection + 1) - dp(4)
@@ -1108,7 +1228,7 @@ class MainActivity : Activity() {
             elevation = dp(1).toFloat()
         }
         block.addView(View(this).apply {
-            setBackgroundColor(if (ghost) Color.parseColor("#D8D2C2") else topColor)
+            setBackgroundColor(if (ghost) line else topColor)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(6))
         })
@@ -1156,11 +1276,383 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------- 设置列表（学超表设置页：分组白卡 + 行 + › / 开关） ----------
+    private fun settingGroup(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(surface, 18, line)
+        elevation = dp(2).toFloat()
+        setPadding(dp(6), dp(6), dp(6), dp(6))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) }
+    }
+
+    private fun groupLabel(s: String) {
+        content.addView(text(s, 13f, muted).apply {
+            setPadding(dp(6), dp(10), 0, dp(8))
+        })
+    }
+
+    private fun settingRow(
+        group: LinearLayout, label: String, value: String = "",
+        labelColor: Int = ink, divider: Boolean = true,
+        action: () -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(15), dp(8), dp(15))
+            isClickable = true
+            setOnClickListener { action() }
+        }
+        row.addView(text(label, 16f, labelColor).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (value.isNotEmpty()) {
+            row.addView(text(value, 14f, muted).apply {
+                setPadding(0, 0, dp(6), 0)
+            })
+        }
+        row.addView(text("›", 20f, muted))
+        group.addView(row)
+        if (divider) group.addView(View(this).apply {
+            setBackgroundColor(line)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ).apply { leftMargin = dp(12); rightMargin = dp(12) }
+        })
+    }
+
+    /** 自定义开关（主题色药丸），点按切换。 */
+    private fun switchView(checked: Boolean, onToggle: (Boolean) -> Unit): View {
+        val track = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(30))
+        }
+        fun paint(on: Boolean) {
+            track.background = rounded(if (on) accent else line, 15)
+            track.removeAllViews()
+            track.addView(View(this).apply {
+                background = rounded(Color.WHITE, 13)
+                elevation = dp(2).toFloat()
+                layoutParams = FrameLayout.LayoutParams(dp(26), dp(26)).apply {
+                    gravity = Gravity.CENTER_VERTICAL or
+                        (if (on) Gravity.END else Gravity.START)
+                    leftMargin = dp(2); rightMargin = dp(2)
+                }
+            })
+        }
+        var state = checked
+        paint(state)
+        track.setOnClickListener {
+            state = !state
+            paint(state)
+            onToggle(state)
+        }
+        return track
+    }
+
+    private fun switchRow(
+        group: LinearLayout, label: String, checked: Boolean,
+        divider: Boolean = true, onToggle: (Boolean) -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        row.addView(text(label, 16f, ink).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(switchView(checked, onToggle))
+        group.addView(row)
+        if (divider) group.addView(View(this).apply {
+            setBackgroundColor(line)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ).apply { leftMargin = dp(12); rightMargin = dp(12) }
+        })
+    }
+
+    private fun pickTermStart() {
+        val cal = store.termStartMonday()
+        android.app.DatePickerDialog(this, { _, y, m, d ->
+            store.termStart = "%04d-%02d-%02d".format(y, m + 1, d)
+            viewedWeek = null
+            toast("已设置，当前第${store.computedWeek()}周")
+            render()
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)).show()
+    }
+
+    private fun calibrateWeekDialog() {
+        val input = EditText(this).apply {
+            hint = "如 17"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(store.computedWeek().toString())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("本周是第几周？")
+            .setMessage("按学校校历填，App 会反推开学日期，之后自动算周次和日期。")
+            .setView(input)
+            .setPositiveButton("校准") { _, _ ->
+                val w = input.text.toString().toIntOrNull()
+                if (w != null && w in 1..30) {
+                    store.calibrateCurrentWeek(w)
+                    viewedWeek = null
+                    toast("已校准为第${w}周")
+                    render()
+                } else toast("填 1-30 的周次")
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun termNameDialog() {
+        val input = EditText(this).apply {
+            setText(store.termLabel)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("学期名称")
+            .setView(input)
+            .setPositiveButton("保存") { _, _ ->
+                val v = input.text.toString().trim()
+                if (v.isNotEmpty()) { store.termLabel = v; render() }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    /** 个性换肤：主题列表带配色预览，点选即时生效。 */
+    private fun showThemePicker() {
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("个性换肤")
+            .setView(ScrollView(this).apply { addView(list) })
+            .setNegativeButton("关闭", null)
+            .create()
+        Themes.all.forEach { t ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(t.bg, 16, t.line)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+                setOnClickListener {
+                    store.themeId = t.id
+                    theme = t
+                    dialog.dismiss()
+                    applyTheme()
+                    toast("已换成「${t.name}」")
+                }
+            }
+            // 配色预览：强调色圆点 + 课程块色点
+            listOf(t.accent, t.palette[0].second, t.palette[1].second,
+                t.palette[2].second).forEach { color ->
+                row.addView(View(this).apply {
+                    background = rounded(color, 11)
+                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                        .apply { rightMargin = dp(6) }
+                })
+            }
+            row.addView(text(t.name, 16f, t.ink, bold = true).apply {
+                setPadding(dp(6), 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (t.id == theme.id) {
+                row.addView(text("✓ 使用中", 14f, t.accent, bold = true))
+            }
+            list.addView(row)
+        }
+        dialog.show()
+    }
+
+    /** 上课时间：12 节逐节可改，保存后周课表/今日/导出都用新作息。 */
+    private fun showSectionTimes() {
+        val times = store.sectionTimes()
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val starts = mutableListOf<EditText>()
+        val ends = mutableListOf<EditText>()
+        fun timeField(value: String): EditText = EditText(this).apply {
+            setText(value)
+            inputType = InputType.TYPE_CLASS_DATETIME or
+                InputType.TYPE_DATETIME_VARIATION_TIME
+            gravity = Gravity.CENTER
+            background = rounded(soft, 10)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        times.forEachIndexed { i, (start, end) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            }
+            row.addView(text("第${i + 1}节", 15f, ink, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(56), ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            val sField = timeField(start)
+            val eField = timeField(end)
+            starts.add(sField); ends.add(eField)
+            row.addView(sField)
+            row.addView(text(" – ", 15f, muted))
+            row.addView(eField)
+            form.addView(row)
+        }
+        fun normalize(v: String): String? {
+            val m = Regex("^([0-9]{1,2}):([0-9]{2})\\$").find(v.trim())
+                ?: return null
+            val h = m.groupValues[1].toInt()
+            val min = m.groupValues[2].toInt()
+            if (h !in 0..23 || min !in 0..59) return null
+            return "%02d:%02d".format(h, min)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("上课时间")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setPositiveButton("保存") { _, _ ->
+                val parsed = starts.indices.map { i ->
+                    val s = normalize(starts[i].text.toString())
+                    val e = normalize(ends[i].text.toString())
+                    if (s == null || e == null) null else s to e
+                }
+                if (parsed.any { it == null }) {
+                    toast("时间格式不对，要像 08:20 这样填")
+                } else {
+                    store.saveSectionTimes(parsed.filterNotNull())
+                    toast("上课时间已保存")
+                    render()
+                }
+            }
+            .setNeutralButton("恢复默认") { _, _ ->
+                store.resetSectionTimes()
+                toast("已恢复南宁学院默认作息")
+                render()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 添加桌面小组件：能请求系统弹窗就直接弹，不能就给手动步骤。 */
+    private fun requestPinWidget() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = AppWidgetManager.getInstance(this)
+            if (manager.isRequestPinAppWidgetSupported) {
+                val ok = manager.requestPinAppWidget(
+                    ComponentName(this, TodayWidgetProvider::class.java),
+                    null, null)
+                if (ok) {
+                    toast("按系统弹窗确认添加今日课表小组件")
+                    return
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("添加桌面小组件")
+            .setMessage("长按手机桌面空白处 → 小组件（插件）→ 找到「南院课表」" +
+                "→ 把「今日课表」拖到桌面。之后每天自动显示当天课程。")
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    // ---------- 课表设置页（对照超表设置页） ----------
+    private fun renderSettings() {
+        titleView.text = "课表设置"
+        subtitleView.text = "（${store.termLabel}）"
+        val startStr = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+            .format(store.termStartMonday().time)
+        val times = store.sectionTimes()
+
+        groupLabel("课表设置（${store.termLabel}）")
+        val g1 = settingGroup()
+        settingRow(g1, "上课时间",
+            "${times.first().first} 起 · ${times.size}节") { showSectionTimes() }
+        settingRow(g1, "设置开学日期", startStr) { pickTermStart() }
+        settingRow(g1, "校准当前周", "第${store.computedWeek()}周") {
+            calibrateWeekDialog()
+        }
+        settingRow(g1, "学期名称", store.termLabel, divider = false) {
+            termNameDialog()
+        }
+        content.addView(g1)
+
+        groupLabel("通用设置")
+        val g2 = settingGroup()
+        settingRow(g2, "课表显示节数", "${store.displaySections}节") {
+            val options = arrayOf("8节（上午+下午）", "10节（含晚自习前段）",
+                "12节（全天）")
+            val values = listOf(8, 10, 12)
+            AlertDialog.Builder(this)
+                .setTitle("课表显示节数")
+                .setSingleChoiceItems(options,
+                    values.indexOf(store.displaySections).coerceAtLeast(0)
+                ) { dialog, which ->
+                    store.displaySections = values[which]
+                    dialog.dismiss()
+                    render()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        settingRow(g2, "每周起始日",
+            if (store.weekStartSunday) "周日" else "周一") {
+            val options = arrayOf("周一", "周日")
+            AlertDialog.Builder(this)
+                .setTitle("每周起始日")
+                .setSingleChoiceItems(options,
+                    if (store.weekStartSunday) 1 else 0
+                ) { dialog, which ->
+                    store.weekStartSunday = which == 1
+                    dialog.dismiss()
+                    render()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        switchRow(g2, "显示非本周课程", showNonCurrent) { on ->
+            showNonCurrent = on
+            store.showNonCurrent = on
+        }
+        settingRow(g2, "个性换肤", theme.name) { showThemePicker() }
+        settingRow(g2, "添加桌面小组件", divider = false) { requestPinWidget() }
+        content.addView(g2)
+
+        groupLabel("其他")
+        val g3 = settingGroup()
+        settingRow(g3, "检查更新",
+            "v${Updater.currentVersionName(this)}") {
+            Updater.check(this, manual = true)
+        }
+        settingRow(g3, "清除账号和密码",
+            labelColor = Color.parseColor("#D9534F"), divider = false) {
+            store.clearAccount()
+            toast("已清除")
+        }
+        content.addView(g3)
+        content.addView(text("有新版会在应用内直接下载安装，不用去网页下载。",
+            12f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        })
+    }
+
     // ---------- 生活 / 我的 ----------
     private fun renderMine() {
         titleView.text = "生活"
         subtitleView.text = "南宁学院 · 正方教务 jw.unn.edu.cn"
-        val c = card(Color.WHITE)
+        val c = card(surface)
         c.addView(text("教务导入", 17f, ink, bold = true))
         c.addView(text(
             "微信扫码或账号密码登录教务，自动导入整学期课表。",
@@ -1184,14 +1676,14 @@ class MainActivity : Activity() {
             hint = "学号"
             setText(store.studentId)
             inputType = InputType.TYPE_CLASS_TEXT
-            background = rounded(Color.parseColor("#F5F0E2"), 12)
+            background = rounded(soft, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         val pwdInput = EditText(this).apply {
             hint = "教务密码（只加密存本机）"
             setText(store.loadPassword())
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            background = rounded(Color.parseColor("#F5F0E2"), 12)
+            background = rounded(soft, 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1251,88 +1743,31 @@ class MainActivity : Activity() {
         })
         content.addView(c)
 
-        // 课表设置：学期名 / 开学日期 / 当前周校准（周次算准的关键）
-        content.addView(text("课表设置", 17f, ink, bold = true)
-            .apply { setPadding(dp(4), dp(6), 0, dp(8)) })
-        fun settingButton(label: String, action: () -> Unit) {
-            content.addView(Button(this).apply {
-                text = label; isAllCaps = false; textSize = 15f
-                setTextColor(ink); background = rounded(Color.WHITE, 14)
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                setPadding(dp(16), 0, dp(16), 0)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
-                ).apply { bottomMargin = dp(10) }
-                setOnClickListener { action() }
-            })
+        // 课表设置与主题入口（完整设置页点右上齿轮或这里进入）
+        sectionTitle("课表设置与主题")
+        val entryGroup = settingGroup()
+        settingRow(entryGroup, "课表设置", theme.name) { tab = 3; render() }
+        settingRow(entryGroup, "个性换肤", theme.name, divider = false) {
+            showThemePicker()
         }
-        settingButton("学期名称：${store.termLabel}") {
-            val input = EditText(this).apply { setText(store.termLabel) }
-            AlertDialog.Builder(this).setTitle("学期名称")
-                .setView(input)
-                .setPositiveButton("保存") { _, _ ->
-                    val v = input.text.toString().trim()
-                    if (v.isNotEmpty()) { store.termLabel = v; render() }
-                }.setNegativeButton("取消", null).show()
-        }
-        val startStr = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
-            .format(store.termStartMonday().time)
-        settingButton("开学日期（第1周周一）：$startStr") {
-            val cal = store.termStartMonday()
-            android.app.DatePickerDialog(this, { _, y, m, d ->
-                store.termStart = "%04d-%02d-%02d".format(y, m + 1, d)
-                viewedWeek = null
-                toast("已设置，当前第${store.computedWeek()}周")
-                render()
-            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
-                cal.get(Calendar.DAY_OF_MONTH)).show()
-        }
-        settingButton("校准当前周（现在第${store.computedWeek()}周）") {
-            val input = EditText(this).apply {
-                hint = "如 17"
-                inputType = InputType.TYPE_CLASS_NUMBER
-                setText(store.computedWeek().toString())
-            }
-            AlertDialog.Builder(this).setTitle("本周是第几周？")
-                .setMessage("按学校校历填，App 会反推开学日期，之后自动算周次和日期。")
-                .setView(input)
-                .setPositiveButton("校准") { _, _ ->
-                    val w = input.text.toString().toIntOrNull()
-                    if (w != null && w in 1..30) {
-                        store.calibrateCurrentWeek(w)
-                        viewedWeek = null
-                        toast("已校准为第${w}周")
-                        render()
-                    } else toast("填 1-30 的周次")
-                }.setNegativeButton("取消", null).show()
-        }
-        settingButton("＋ 手动加课") { showAddCourse() }
-        settingButton("空教室参考") { showFreeRooms() }
-        settingButton("导出课表（ICS 日历）") { exportIcs() }
-        settingButton("检查更新（当前 v${Updater.currentVersionName(this)}）") {
+        content.addView(entryGroup)
+
+        sectionTitle("常用工具")
+        val toolsGroup = settingGroup()
+        settingRow(toolsGroup, "＋ 手动加课") { showAddCourse() }
+        settingRow(toolsGroup, "空教室参考") { showFreeRooms() }
+        settingRow(toolsGroup, "导出课表（ICS 日历）") { exportIcs() }
+        settingRow(toolsGroup, "检查更新",
+            "v${Updater.currentVersionName(this)}", divider = false) {
             Updater.check(this, manual = true)
         }
-        content.addView(text("有新版会在应用内直接下载安装，不用去网页下载。",
-            13f, muted).apply { setPadding(dp(4), 0, 0, dp(10)) })
-        content.addView(Button(this).apply {
-            text = "清除账号和密码"
-            isAllCaps = false
-            setTextColor(Color.parseColor("#D9534F"))
-            background = rounded(Color.WHITE, 14)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
-            setOnClickListener {
-                store.clearAccount()
-                toast("已清除")
-                render()
-            }
-        })
+        content.addView(toolsGroup)
         content.addView(text(
             "南院课表 · 开源项目，非学校官方应用。\n课表数据以学校教务系统为准。",
             12f, muted
         ).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(20), 0, 0)
+            setPadding(0, dp(16), 0, 0)
         })
     }
 
