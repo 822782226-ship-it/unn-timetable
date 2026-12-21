@@ -110,15 +110,6 @@ class Store(context: Context) {
         get() = prefs.getString("pickup_codes", "") ?: ""
         set(v) = prefs.edit().putString("pickup_codes", v).apply()
 
-    /** 常用取件点，一行一个（如 菜鸟驿站·新工科大楼）。 */
-    var pickupPoints: String
-        get() = prefs.getString("pickup_points", "") ?: ""
-        set(v) = prefs.edit().putString("pickup_points", v).apply()
-
-    /** 菜鸟身份码（用户自己填写，只存本机，可清除）。 */
-    var identityCode: String
-        get() = prefs.getString("identity_code", "") ?: ""
-        set(v) = prefs.edit().putString("identity_code", v).apply()
 
     /** 个性换肤主题 id，见 Themes。 */
     var themeId: String

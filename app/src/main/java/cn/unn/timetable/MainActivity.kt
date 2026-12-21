@@ -618,14 +618,13 @@ class MainActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
-        // 身份码：淘宝/拼多多打开官方身份码页自己登录出示；菜鸟保留本机条形码生成
+        // 身份码：淘宝/拼多多打开官方身份码页自己登录出示
         entry(entryRow, "淘宝身份码", Color.parseColor("#FF6A00")) {
             openParcel("taobao", "identity")
         }
         entry(entryRow, "拼多多身份码", Color.parseColor("#E02E24")) {
             openParcel("pinduoduo", "identity")
         }
-        entry(entryRow, "菜鸟身份码", Color.parseColor("#2B6CB0")) { showIdentityCode() }
         content.addView(entryRow)
         val parcelRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -637,8 +636,7 @@ class MainActivity : Activity() {
         entry(parcelRow, "拼多多包裹", Color.parseColor("#E02E24")) { openParcel("pinduoduo") }
         content.addView(parcelRow)
         content.addView(text(
-            "淘宝/拼多多身份码和包裹都在官方页面自己登录出示/查看（支持二维码登录），App 不保存账号密码；" +
-                "菜鸟身份码自己填写后生成条形码大图出示。",
+            "淘宝/拼多多身份码和包裹都在官方页面自己登录出示/查看（支持二维码登录），App 不保存账号密码。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         val pc = card(surface)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
@@ -677,11 +675,6 @@ class MainActivity : Activity() {
         }
         if (codes.isNotEmpty()) pc.addView(text("点取件码复制 · 长按表示已取走删除", 12f, muted)
             .apply { setPadding(0, dp(6), 0, 0) })
-        val points = store.pickupPoints.lines().filter { it.isNotBlank() }
-        if (points.isNotEmpty()) {
-            pc.addView(text("常用取件点：" + points.joinToString("、"), 13f, muted)
-                .apply { setPadding(0, dp(8), 0, 0) })
-        }
         content.addView(pc)
         val pickupTools = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -709,8 +702,7 @@ class MainActivity : Activity() {
         pickupTool(pickupTools, "粘贴短信提取", false) { showPastePickup() }
         pickupTool(pickupTools2, "手动添加", false) {
             val input = EditText(this@MainActivity).apply {
-                hint = if (points.isEmpty()) "如 3-2-5012 菜鸟驿站"
-                       else "如 3-2-5012 ${points.first()}"
+                hint = "如 3-2-5012 菜鸟驿站"
             }
             AlertDialog.Builder(this@MainActivity).setTitle("添加取件码")
                 .setView(input)
@@ -722,7 +714,6 @@ class MainActivity : Activity() {
                     }
                 }.setNegativeButton("取消", null).show()
         }
-        pickupTool(pickupTools2, "常用取件点", false) { showPickupPoints() }
         content.addView(pickupTools)
         content.addView(pickupTools2)
     }
@@ -885,83 +876,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    /** 菜鸟身份码：用户自己填写（手机号/身份码），只存本机，可修改清除。 */
-    private fun showIdentityCode() {
-        val saved = store.identityCode
-        if (saved.isEmpty()) {
-            editIdentityCode()
-            return
-        }
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(16), dp(20), dp(8))
-            setBackgroundColor(Color.WHITE)
-        }
-        val screenW = resources.displayMetrics.widthPixels
-        val imgW = (screenW * 0.82).toInt()
-        val bmp = codeBitmap(saved, qr = false, imgW, (imgW * 0.42).toInt())
-        if (bmp != null) layout.addView(ImageView(this).apply {
-            setImageBitmap(bmp)
-            layoutParams = LinearLayout.LayoutParams(imgW, (imgW * 0.42).toInt())
-        })
-        layout.addView(text(saved.chunked(4).joinToString(" "), 22f,
-            Color.parseColor("#222222"), bold = true)
-            .apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(14), 0, 0)
-            })
-        layout.addView(text("出示给驿站扫码取件", 13f,
-            Color.parseColor("#8A8578")).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
-        })
-        val oldBrightness = window.attributes.screenBrightness
-        window.attributes = window.attributes.apply { screenBrightness = 1f }
-        fun restore() {
-            window.attributes = window.attributes.apply {
-                screenBrightness = oldBrightness
-            }
-        }
-        AlertDialog.Builder(this)
-            .setTitle("身份码")
-            .setView(layout)
-            .setPositiveButton("二维码") { _, _ ->
-                restore(); showCodeImage(saved, qr = true, title = "身份码二维码")
-            }
-            .setNeutralButton("修改/清除") { _, _ -> restore(); editIdentityCode() }
-            .setNegativeButton("关闭") { _, _ -> restore() }
-            .setOnCancelListener { restore() }
-            .show()
-    }
-
-    private fun editIdentityCode() {
-        val input = EditText(this).apply {
-            hint = "填手机号或菜鸟身份码"
-            inputType = InputType.TYPE_CLASS_TEXT
-            setText(store.identityCode)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-        }
-        AlertDialog.Builder(this).setTitle("设置身份码")
-            .setMessage("号码只保存在你手机本地，不上传。")
-            .setView(input)
-            .setPositiveButton("保存并出示") { _, _ ->
-                val v = input.text.toString().trim().replace(" ", "")
-                if (v.isEmpty()) {
-                    toast("先填号码")
-                } else {
-                    store.identityCode = v
-                    showIdentityCode()
-                }
-            }
-            .setNeutralButton("清除") { _, _ ->
-                store.identityCode = ""
-                toast("已清除身份码")
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
     private fun showPastePickup() {
         val input = EditText(this).apply {
             hint = "把取件短信或淘宝/拼多多通知整段粘贴到这里"
@@ -990,22 +904,6 @@ class MainActivity : Activity() {
                     toast("已提取 ${extracted.size} 个取件码")
                     render()
                 }
-            }.setNegativeButton("取消", null).show()
-    }
-
-    private fun showPickupPoints() {
-        val input = EditText(this).apply {
-            hint = "一行一个，如：\n菜鸟驿站·学生公寓\n妈妈驿站·西门"
-            minLines = 4
-            gravity = Gravity.TOP
-            setText(store.pickupPoints)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-        }
-        AlertDialog.Builder(this).setTitle("常用取件点")
-            .setView(input)
-            .setPositiveButton("保存") { _, _ ->
-                store.pickupPoints = input.text.toString().trim()
-                render()
             }.setNegativeButton("取消", null).show()
     }
 
