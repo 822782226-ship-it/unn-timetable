@@ -1,1 +1,1 @@
-{"versionCode": 18, "versionName": "1.6.0", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "美化升级：对照超级课程表加课表设置页（右上齿轮进入）——上课时间可逐节改、设置开学日期、校准当前周、课表显示节数、每周起始日、显示非本周课程开关、添加桌面小组件；新增个性换肤 6 套主题（奶油暖阳/清新薄荷/天空蓝/樱花粉/葡萄紫/深夜模式）点选即时生效；底栏图标+选中药丸、卡片圆角描边、今日提醒渐变卡。"}
+{"versionCode": 19, "versionName": "1.6.1", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复课表设置页没有返回键：设置页左上角加返回按钮，手机系统返回键/手势也会先回到进设置前的页面，不再直接退出。"}

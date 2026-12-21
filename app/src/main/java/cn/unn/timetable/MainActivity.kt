@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var rootView: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var gearBtn: TextView
+    private lateinit var backBtn: TextView
+    private var previousTab = 1 // 进设置页前的页面，返回键回这里
     private lateinit var content: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
@@ -87,6 +89,29 @@ class MainActivity : Activity() {
         if (::content.isInitialized) render()
         // 已授权短信时，回到 App 自动补扫一遍（新短信另有广播实时提取）
         maybeAutoScanSms()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // 设置页是同 Activity 内的子页，系统返回先回进设置前的页面，不直接退出
+        if (tab == 3) {
+            tab = previousTab
+            render()
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+
+    private fun openSettings() {
+        if (tab != 3) previousTab = tab
+        tab = 3
+        render()
+    }
+
+    private fun goBackFromSettings() {
+        tab = previousTab
+        render()
     }
 
     override fun onRequestPermissionsResult(
@@ -146,6 +171,10 @@ class MainActivity : Activity() {
             gearBtn.setTextColor(ink)
             gearBtn.background = rounded(surface, 20, line)
         }
+        if (::backBtn.isInitialized) {
+            backBtn.setTextColor(ink)
+            backBtn.background = rounded(surface, 20, line)
+        }
         window.statusBarColor = bg
         window.navigationBarColor = surface
         @Suppress("DEPRECATION")
@@ -190,6 +219,19 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(20), dp(18), dp(16), dp(8))
         }
+        backBtn = TextView(this).apply {
+            text = "‹"
+            textSize = 28f
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+            background = rounded(surface, 20, line)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+                .apply { rightMargin = dp(10) }
+            visibility = View.GONE
+            contentDescription = "返回"
+            setOnClickListener { goBackFromSettings() }
+        }
+        header.addView(backBtn)
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -215,7 +257,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = rounded(surface, 20, line)
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
-            setOnClickListener { tab = 3; render() }
+            setOnClickListener { openSettings() }
         }
         header.addView(gearBtn)
         rootView.addView(header)
@@ -286,6 +328,9 @@ class MainActivity : Activity() {
                 if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
         gearBtn.setTextColor(if (tab == 3) accent else ink)
+        if (::backBtn.isInitialized) {
+            backBtn.visibility = if (tab == 3) View.VISIBLE else View.GONE
+        }
         titleView.setOnClickListener(null)
         content.removeAllViews()
         when (tab) {
@@ -1746,7 +1791,7 @@ class MainActivity : Activity() {
         // 课表设置与主题入口（完整设置页点右上齿轮或这里进入）
         sectionTitle("课表设置与主题")
         val entryGroup = settingGroup()
-        settingRow(entryGroup, "课表设置", theme.name) { tab = 3; render() }
+        settingRow(entryGroup, "课表设置", theme.name) { openSettings() }
         settingRow(entryGroup, "个性换肤", theme.name, divider = false) {
             showThemePicker()
         }
