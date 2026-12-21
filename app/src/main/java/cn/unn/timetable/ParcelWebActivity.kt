@@ -22,10 +22,10 @@ import android.widget.Toast
 import org.json.JSONTokener
 
 /**
- * 淘宝 / 拼多多包裹网页入口：打开官方页面，用户自己登录查看包裹和取件码。
+ * 淘宝 / 拼多多 / 京东 / 顺丰包裹网页入口：打开官方页面，用户自己登录查看包裹和取件码。
  * App 不索要、不保存账号密码；登录态由 WebView Cookie 保持在本机。
  * 「提取本页取件码」只读取当前页面文字，用与短信粘贴相同的规则提取。
- * 「二维码登录」切桌面版官方登录页，用淘宝/拼多多 App 扫码登录。
+ * 「二维码登录」切桌面版官方登录页，用对应平台 App 扫码登录。
  */
 class ParcelWebActivity : Activity() {
 
@@ -40,17 +40,27 @@ class ParcelWebActivity : Activity() {
     // 官方身份码页（用户自己登录出示，App 不保存账号密码）
     private fun identityUrl(): String = when (platform) {
         "pinduoduo" -> "https://m.pinduoduo.net/mdkd/package?tab=ID_CODE"
+        // 京东官方身份码网页（自己登录出示）
+        "jd" -> "https://convenient-h5.jd.com/identityCode?channel=xueshengjirukou"
+        // 顺丰网页版无独立身份码页，进官方登录/查件页自己登录查看
+        "sf" -> "https://www.sf-express.com/chn/sc/login"
         else -> "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/" +
             "last-mile-fe/end-collect-platform/identity-code"
     }
 
     private fun mobileUrl(): String = if (mode == "identity") identityUrl() else when (platform) {
         "pinduoduo" -> "https://mobile.yangkeduo.com/orders.html"
+        // 京东手机版订单列表（自己登录看物流/取件码）
+        "jd" -> "https://wqs.jd.com/order/orderlist_merge.shtml"
+        // 顺丰官方手机版运单查询（自己登录/输运单号查件）
+        "sf" -> "https://www.sf-express.com/mobile/cn/sc/dynamic_functions/waybill"
         else -> "https://h5.m.taobao.com/awp/mtb/mtb.htm#!/awp/mtb/olist.htm?tabCode=all"
     }
 
     private fun qrLoginUrl(): String = when (platform) {
         "pinduoduo" -> "https://www.pinduoduo.com/"
+        "jd" -> "https://passport.jd.com/new/login.aspx"
+        "sf" -> "https://www.sf-express.com/chn/sc/login"
         else -> "https://login.taobao.com/"
     }
 
@@ -60,7 +70,12 @@ class ParcelWebActivity : Activity() {
         val theme = Themes.byId(store.themeId)
         platform = intent.getStringExtra("platform") ?: "taobao"
         mode = intent.getStringExtra("mode") ?: "parcel"
-        val name = if (platform == "pinduoduo") "拼多多" else "淘宝"
+        val name = when (platform) {
+            "pinduoduo" -> "拼多多"
+            "jd" -> "京东"
+            "sf" -> "顺丰"
+            else -> "淘宝"
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -81,7 +96,7 @@ class ParcelWebActivity : Activity() {
         }
         barButton("‹ 返回", 0.8f) { finish() }
         bar.addView(TextView(this).apply {
-            text = if (mode == "identity") "$name 身份码" else "$name 包裹"
+            text = when { mode == "identity" && platform == "sf" -> "顺丰 查件"; mode == "identity" -> "$name 身份码"; else -> "$name 包裹" }
             textSize = 17f
             setTextColor(theme.ink)
             gravity = Gravity.CENTER
@@ -117,7 +132,9 @@ class ParcelWebActivity : Activity() {
         })
         root.addView(actionBar)
         root.addView(TextView(this).apply {
-            text = if (mode == "identity")
+            text = if (mode == "identity" && platform == "sf")
+                "顺丰网页版无独立身份码，这里打开顺丰官方登录/查件页，自己登录查看包裹，App 不保存账号密码。"
+            else if (mode == "identity")
                 "在官方页面自己登录出示身份码，App 不保存你的账号密码。"
             else "在官方页面自己登录，App 不保存你的账号密码。看到取件码后点上面按钮提取，或复制短信回取件页粘贴。"
             textSize = 12f
@@ -133,7 +150,7 @@ class ParcelWebActivity : Activity() {
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
             webViewClient = object : WebViewClient() {
-                // 拼多多/淘宝网页常跳转 pinduoduo://、taobao:// 等 App scheme，
+                // 各平台网页常跳转 pinduoduo://、taobao://、jd:// 等 App scheme，
                 // WebView 直接加载会报 ERR_UNKNOWN_URL_SCHEME。拦截后尝试拉起
                 // 对应 App，拉不起就留在网页版，不让页面变成错误页。
                 override fun shouldOverrideUrlLoading(

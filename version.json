@@ -1,1 +1,1 @@
-{"versionCode": 22, "versionName": "1.6.4", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "修复拼多多包裹页跳转报错；删掉菜鸟身份码、常用取件点。"}
+{"versionCode": 23, "versionName": "1.6.5", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "取件页新增京东身份码/包裹、顺丰包裹官方入口（自己登录，顺丰网页版无独立身份码进官方查件）。"}

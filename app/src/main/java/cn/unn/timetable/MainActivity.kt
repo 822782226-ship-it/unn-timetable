@@ -602,7 +602,7 @@ class MainActivity : Activity() {
                 "新取件短信到达也会自动提取。只识别快递/取件类短信，验证码等普通短信跳过，" +
                 "短信内容只在本机处理、不上传。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
-        // 淘宝/拼多多官方网页入口 + 身份码出示
+        // 淘宝/拼多多/京东/顺丰官方网页入口 + 身份码出示
         val entryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -618,7 +618,7 @@ class MainActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
-        // 身份码：淘宝/拼多多打开官方身份码页自己登录出示
+        // 身份码：淘宝/拼多多/京东打开官方身份码页自己登录出示；顺丰网页版无独立身份码，进官方登录/查件
         entry(entryRow, "淘宝身份码", Color.parseColor("#FF6A00")) {
             openParcel("taobao", "identity")
         }
@@ -626,6 +626,19 @@ class MainActivity : Activity() {
             openParcel("pinduoduo", "identity")
         }
         content.addView(entryRow)
+        val entryRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        entry(entryRow2, "京东身份码", Color.parseColor("#E1251B")) {
+            openParcel("jd", "identity")
+        }
+        entry(entryRow2, "顺丰查件", Color.parseColor("#1A1A1A")) {
+            openParcel("sf", "identity")
+        }
+        content.addView(entryRow2)
         val parcelRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -635,8 +648,17 @@ class MainActivity : Activity() {
         entry(parcelRow, "淘宝包裹", Color.parseColor("#FF6A00")) { openParcel("taobao") }
         entry(parcelRow, "拼多多包裹", Color.parseColor("#E02E24")) { openParcel("pinduoduo") }
         content.addView(parcelRow)
+        val parcelRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        entry(parcelRow2, "京东包裹", Color.parseColor("#E1251B")) { openParcel("jd") }
+        entry(parcelRow2, "顺丰包裹", Color.parseColor("#1A1A1A")) { openParcel("sf") }
+        content.addView(parcelRow2)
         content.addView(text(
-            "淘宝/拼多多身份码和包裹都在官方页面自己登录出示/查看（支持二维码登录），App 不保存账号密码。",
+            "淘宝/拼多多/京东身份码和各平台包裹都在官方页面自己登录出示/查看（支持二维码登录），顺丰网页版无独立身份码、进官方查件，App 不保存账号密码。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         val pc = card(surface)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
@@ -878,7 +900,7 @@ class MainActivity : Activity() {
 
     private fun showPastePickup() {
         val input = EditText(this).apply {
-            hint = "把取件短信或淘宝/拼多多通知整段粘贴到这里"
+            hint = "把取件短信或淘宝/拼多多/京东/顺丰通知整段粘贴到这里"
             minLines = 4
             gravity = Gravity.TOP
             setPadding(dp(16), dp(12), dp(16), dp(12))
