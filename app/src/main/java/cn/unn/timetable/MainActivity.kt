@@ -431,25 +431,103 @@ class MainActivity : Activity() {
         startActivity(android.content.Intent(this, WebLoginActivity::class.java))
     }
 
-    /** 课程详情（学超表点块看详情）：日期/节次时间/周次/教室/教师，可编辑删除。 */
+    /** 周次文案整理成超表样式：第3-4周 | 第6-8周 | ... */
+    private fun prettyWeeks(weeks: String): String =
+        weeks.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
+            .joinToString(" | ") { part ->
+                if (part.startsWith("第")) part else "第$part"
+            }
+
+    /**
+     * 课程详情（对照超级课程表截图）：浅蓝灰大圆角卡、标题粗体+右上「编辑」药丸、
+     * 周次 / 星期|节次|时间 / 教室 / 老师分行排齐，底部删除 + 👀。
+     */
     private fun showCourseDetail(course: Course, week: Int) {
         val date = dateOf(week, course.weekday)
         val dateStr = SimpleDateFormat("M月d日", Locale.CHINA).format(date.time)
-        val msg = StringBuilder()
-        msg.append("${weekdayName(course.weekday)} $dateStr · 第${week}周\n")
-        msg.append("第${course.startSection}-${course.endSection}节")
+        val cardBg = if (theme.dark) theme.surface
+                     else Color.parseColor("#EEF3F8")
+        val pillBg = if (theme.dark) theme.soft else Color.WHITE
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(cardBg, 22)
+            setPadding(dp(22), dp(20), dp(22), dp(16))
+        }
+        lateinit var dialog: AlertDialog
+        // 标题行：课程名 + 编辑药丸
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(text(course.name, 20f, ink, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setLineSpacing(0f, 1.1f)
+        })
+        head.addView(TextView(this).apply {
+            text = "编辑"; textSize = 13f; setTextColor(muted)
+            gravity = Gravity.CENTER
+            background = rounded(pillBg, 10)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(10) }
+            setOnClickListener {
+                dialog.dismiss()
+                showAddCourse(editing = course)
+            }
+        })
+        layout.addView(head)
+        fun infoLine(value: String, size: Float, color: Int, topDp: Int) {
+            if (value.isBlank()) return
+            layout.addView(text(value, size, color).apply {
+                setPadding(0, dp(topDp), 0, 0)
+                setLineSpacing(0f, 1.2f)
+            })
+        }
+        infoLine(prettyWeeks(course.weeks), 16f, ink, 16)
         val range = courseTimeRange(course)
-        if (range.isNotEmpty()) msg.append("  $range")
-        if (course.weeks.isNotEmpty()) msg.append("\n周次：${course.weeks}")
-        if (course.room.isNotEmpty()) msg.append("\n教室：${course.room}")
-        if (course.teacher.isNotEmpty()) msg.append("\n教师：${course.teacher}")
-        AlertDialog.Builder(this)
-            .setTitle(course.name)
-            .setMessage(msg.toString())
-            .setPositiveButton("编辑") { _, _ -> showAddCourse(editing = course) }
-            .setNeutralButton("删除") { _, _ -> confirmDelete(course) }
-            .setNegativeButton("关闭", null)
-            .show()
+        infoLine(
+            "${weekdayName(course.weekday)} | 第${course.startSection}-${course.endSection}节" +
+                (if (range.isNotEmpty()) " | $range" else ""),
+            15f, muted, 10)
+        infoLine(if (course.room.isNotEmpty()) "教室：${course.room}" else "",
+            15f, muted, 10)
+        infoLine(if (course.teacher.isNotEmpty()) "老师：${course.teacher}" else "",
+            15f, muted, 8)
+        // 底部行：删除（左） · 日期周次（中） · 👀（右）
+        val foot = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(18), 0, 0)
+        }
+        foot.addView(TextView(this).apply {
+            text = "删除"; textSize = 13f
+            setTextColor(Color.parseColor("#E05252"))
+            gravity = Gravity.CENTER
+            background = rounded(pillBg, 10)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            setOnClickListener {
+                dialog.dismiss()
+                confirmDelete(course)
+            }
+        })
+        foot.addView(text("$dateStr · 第${week}周", 12f, muted).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        foot.addView(text("👀", 16f, ink))
+        layout.addView(foot)
+        dialog = AlertDialog.Builder(this).setView(layout).create()
+        dialog.show()
+        // 弹窗本身透明，只露出圆角卡；宽度占屏宽 92%，左右留白整齐
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
     }
 
     private fun confirmDelete(course: Course) {
@@ -554,7 +632,7 @@ class MainActivity : Activity() {
         entries.forEach { (label, action) ->
             grid.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 15f
-                setTextColor(ink); background = rounded(surface, 14, line)
+                setTextColor(ink); background = rounded(surface, 16, line)
                 layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
                     .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { action() }
@@ -602,63 +680,79 @@ class MainActivity : Activity() {
                 "新取件短信到达也会自动提取。只识别快递/取件类短信，验证码等普通短信跳过，" +
                 "短信内容只在本机处理、不上传。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
-        // 淘宝/拼多多/京东/顺丰官方网页入口 + 身份码出示
-        val entryRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+        // 淘宝/拼多多/京东/顺丰官方入口：2x2 平台卡排齐，
+        // 每卡平台名 + 「身份码」「包裹」两个小按钮（顺丰无身份码页，用查件）
+        data class PlatformEntry(
+            val name: String, val color: Int, val idLabel: String,
+            val idAction: () -> Unit, val parcelAction: () -> Unit
+        )
+        val platforms = listOf(
+            PlatformEntry("淘宝", Color.parseColor("#FF6A00"), "身份码",
+                { openParcel("taobao", "identity") }, { openParcel("taobao") }),
+            PlatformEntry("拼多多", Color.parseColor("#E02E24"), "身份码",
+                { openParcel("pinduoduo", "identity") }, { openParcel("pinduoduo") }),
+            PlatformEntry("京东", Color.parseColor("#E1251B"), "身份码",
+                { openParcel("jd", "identity") }, { openParcel("jd") }),
+            PlatformEntry("顺丰", Color.parseColor("#3A3A3A"), "查件",
+                { openParcel("sf", "identity") }, { openParcel("sf") })
+        )
+        platforms.chunked(2).forEach { rowPlatforms ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+            rowPlatforms.forEachIndexed { idx, pf ->
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = rounded(surface, 16, line)
+                    elevation = dp(2).toFloat()
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx == 0) rightMargin = dp(5) else leftMargin = dp(5)
+                    }
+                }
+                val nameRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                nameRow.addView(View(this).apply {
+                    background = rounded(pf.color, 5)
+                    layoutParams = LinearLayout.LayoutParams(dp(10), dp(10))
+                        .apply { rightMargin = dp(7) }
+                })
+                nameRow.addView(text(pf.name, 16f, ink, bold = true))
+                cell.addView(nameRow)
+                val btnRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(10), 0, 0)
+                }
+                fun miniBtn(label: String, primary: Boolean, action: () -> Unit) {
+                    btnRow.addView(Button(this).apply {
+                        text = label; isAllCaps = false; textSize = 13f
+                        setTextColor(if (primary) Color.WHITE else ink)
+                        background = rounded(
+                            if (primary) pf.color else soft, 10)
+                        layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                            .apply {
+                                if (primary) rightMargin = dp(4)
+                                else leftMargin = dp(4)
+                            }
+                        setOnClickListener { action() }
+                    })
+                }
+                miniBtn(pf.idLabel, true, pf.idAction)
+                miniBtn("包裹", false, pf.parcelAction)
+                cell.addView(btnRow)
+                row.addView(cell)
+            }
+            content.addView(row)
         }
-        fun entry(row: LinearLayout, label: String, color: Int, action: () -> Unit) {
-            row.addView(Button(this).apply {
-                text = label; isAllCaps = false; textSize = 15f
-                setTextColor(Color.WHITE); background = rounded(color, 14)
-                layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), 0) }
-                setOnClickListener { action() }
-            })
-        }
-        // 身份码：淘宝/拼多多/京东打开官方身份码页自己登录出示；顺丰网页版无独立身份码，进官方登录/查件
-        entry(entryRow, "淘宝身份码", Color.parseColor("#FF6A00")) {
-            openParcel("taobao", "identity")
-        }
-        entry(entryRow, "拼多多身份码", Color.parseColor("#E02E24")) {
-            openParcel("pinduoduo", "identity")
-        }
-        content.addView(entryRow)
-        val entryRow2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        entry(entryRow2, "京东身份码", Color.parseColor("#E1251B")) {
-            openParcel("jd", "identity")
-        }
-        entry(entryRow2, "顺丰查件", Color.parseColor("#1A1A1A")) {
-            openParcel("sf", "identity")
-        }
-        content.addView(entryRow2)
-        val parcelRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        entry(parcelRow, "淘宝包裹", Color.parseColor("#FF6A00")) { openParcel("taobao") }
-        entry(parcelRow, "拼多多包裹", Color.parseColor("#E02E24")) { openParcel("pinduoduo") }
-        content.addView(parcelRow)
-        val parcelRow2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        entry(parcelRow2, "京东包裹", Color.parseColor("#E1251B")) { openParcel("jd") }
-        entry(parcelRow2, "顺丰包裹", Color.parseColor("#1A1A1A")) { openParcel("sf") }
-        content.addView(parcelRow2)
         content.addView(text(
-            "淘宝/拼多多/京东身份码和各平台包裹都在官方页面自己登录出示/查看（支持二维码登录），顺丰网页版无独立身份码、进官方查件，App 不保存账号密码。",
+            "身份码和包裹都在官方页面自己登录出示/查看（支持二维码登录），不跳外部App，App 不保存账号密码。",
             12f, muted).apply { setPadding(dp(4), 0, 0, dp(8)) })
         val pc = card(surface)
         val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
@@ -992,10 +1086,11 @@ class MainActivity : Activity() {
         fun tool(label: String, active: Boolean = false, action: () -> Unit) {
             tools.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 13f
+                maxLines = 1
                 setTextColor(if (active) Color.WHITE else ink)
-                background = rounded(if (active) accent else surface, 12, if (active) null else line)
-                layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
-                    .apply { setMargins(dp(2), 0, dp(2), 0) }
+                background = rounded(if (active) accent else surface, 20, if (active) null else line)
+                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                    .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { action() }
             })
         }
@@ -1034,6 +1129,16 @@ class MainActivity : Activity() {
             return c
         }
 
+        // 日期行 + 网格装进同一张卡，上下左右边缘对齐（学超表整块课表）
+        val weekCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 18, line)
+            elevation = dp(2).toFloat()
+            setPadding(dp(6), dp(10), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
         // 日期行：左上角月份 + 星期/日期，今天主题色底白字
         val monday = displayDate(columnOrder.first())
         val sunday = displayDate(columnOrder.last())
@@ -1076,13 +1181,12 @@ class MainActivity : Activity() {
             })
             dateRow.addView(cell)
         }
-        content.addView(dateRow)
+        weekCard.addView(dateRow)
 
         // 主网格：左侧节次+时间，右侧 7 列，课程跨节合并成一块
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(surface, 14, line)
-            setPadding(dp(2), dp(6), dp(6), dp(6))
+            setPadding(0, dp(4), 0, 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -1178,7 +1282,8 @@ class MainActivity : Activity() {
             }
             grid.addView(column)
         }
-        content.addView(grid)
+        weekCard.addView(grid)
+        content.addView(weekCard)
         content.addView(text(
             "点课程块看详情 · 长按删除 · 点空白格加课 · 左右滑切周",
             12f, muted).apply {
@@ -1206,17 +1311,19 @@ class MainActivity : Activity() {
             }
             elevation = dp(1).toFloat()
         }
+        // 顶部小色点条改为块内顶部圆角色条，留边距不顶出圆角
         block.addView(View(this).apply {
-            setBackgroundColor(if (ghost) line else topColor)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(6))
+            background = rounded(if (ghost) line else topColor, 3)
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(5)).apply {
+                setMargins(dp(5), dp(5), 0, 0)
+            }
         })
         val label = course.name +
             (if (course.room.isNotEmpty()) "@${course.room}" else "") +
             (if (ghost) "\n非本周" else "")
         block.addView(text(label, 11f, if (ghost) muted else ink).apply {
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-            setLineSpacing(0f, 1.05f)
+            setPadding(dp(5), dp(4), dp(5), dp(5))
+            setLineSpacing(0f, 1.1f)
         })
         block.setOnClickListener { showCourseDetail(course, week) }
         block.setOnLongClickListener { confirmDelete(course); true }

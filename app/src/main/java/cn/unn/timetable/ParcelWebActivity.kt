@@ -1,11 +1,12 @@
 package cn.unn.timetable
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -43,6 +44,7 @@ class ParcelWebActivity : Activity() {
     private var schoolEntry = "direct" // direct 直达 / ehall 一网通办 / link 粘贴链接
     private var ehallAutoClicked = false
     private var lastSchoolError = ""
+    private var lastSchemeToastAt = 0L
 
     // 学校一卡通/ISIMS 在微信里靠公众号授权免密进入，普通 WebView 打开
     // 会报 ERR_HTTP_RESPONSE_CODE_FAILURE 或只剩空白页。先用微信内置
@@ -56,6 +58,13 @@ class ParcelWebActivity : Activity() {
             "NetType/WIFI Language/zh_CN ABI/arm64"
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusDp: Int = 14, strokeColor: Int? = null) =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != null) setStroke(dp(1), strokeColor)
+        }
 
     // 官方身份码页（用户自己登录出示，App 不保存账号密码）
     private fun identityUrl(): String = when (platform) {
@@ -118,12 +127,14 @@ class ParcelWebActivity : Activity() {
         fun barButton(label: String, weight: Float = 1f, action: () -> Unit) {
             bar.addView(Button(this).apply {
                 text = label; isAllCaps = false; textSize = 13f
+                setTextColor(theme.ink)
+                background = rounded(theme.surface, 14, theme.line)
                 layoutParams = LinearLayout.LayoutParams(0, dp(44), weight)
-                    .apply { setMargins(dp(2), 0, dp(2), 0) }
+                    .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { action() }
             })
         }
-        barButton("‹ 返回", 0.8f) { finish() }
+        barButton("‹ 返回", 0.85f) { finish() }
         bar.addView(TextView(this).apply {
             text = when {
                 isSchool -> name
@@ -132,10 +143,13 @@ class ParcelWebActivity : Activity() {
                 else -> "$name 包裹"
             }
             textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(theme.ink)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f)
         })
         if (isSchool) {
             barButton("刷新", 0.9f) {
@@ -168,8 +182,10 @@ class ParcelWebActivity : Activity() {
             fun entryButton(label: String, action: () -> Unit) {
                 entryBar.addView(Button(this).apply {
                     text = label; isAllCaps = false; textSize = 14f
-                    layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
-                        .apply { setMargins(dp(2), 0, dp(2), 0) }
+                    setTextColor(theme.ink)
+                    background = rounded(theme.surface, 14, theme.line)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                        .apply { setMargins(dp(3), 0, dp(3), 0) }
                     setOnClickListener { action() }
                 })
             }
@@ -187,9 +203,10 @@ class ParcelWebActivity : Activity() {
                 text = "提取本页取件码"
                 isAllCaps = false; textSize = 15f
                 setTextColor(Color.WHITE)
-                setBackgroundColor(theme.accent)
-                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
-                    .apply { setMargins(dp(2), 0, dp(2), 0) }
+                typeface = Typeface.DEFAULT_BOLD
+                background = rounded(theme.accent, 14)
+                layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f)
+                    .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { extractFromPage() }
             })
             root.addView(actionBar)
@@ -210,7 +227,13 @@ class ParcelWebActivity : Activity() {
             else "在官方页面自己登录，App 不保存你的账号密码。看到取件码后点上面按钮提取，或复制短信回取件页粘贴。"
             textSize = 12f
             setTextColor(theme.muted)
-            setPadding(dp(14), 0, dp(14), dp(8))
+            background = rounded(theme.soft, 12)
+            setLineSpacing(0f, 1.15f)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(13), 0, dp(13), dp(10)) }
         })
 
         web = WebView(this).apply {
@@ -243,11 +266,11 @@ class ParcelWebActivity : Activity() {
                 override fun onReceivedError(
                     view: WebView, request: WebResourceRequest, error: WebResourceError
                 ) {
-                    // 兜底：仍撞上未知 scheme 错误页时回退到包裹/身份码网页版
+                    // 未知 scheme 已在 handleScheme 拦截；这里不再重载页面，
+                    // 避免身份码生成中反复重载、反复触发跳转。
                     if (request.isForMainFrame &&
                         error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
-                        toast("已留在网页版，登录后可继续查看")
-                        view.loadUrl(mobileUrl())
+                        schemeToast()
                     } else if (isSchool && request.isForMainFrame) {
                         // 如一卡通的 ERR_HTTP_RESPONSE_CODE_FAILURE
                         lastSchoolError = "错误码 ${error.errorCode} ${error.description ?: ""}"
@@ -267,7 +290,7 @@ class ParcelWebActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (!isSchool) return
+                    if (!isSchool) { injectStayInApp(view); return }
                     if (schoolEntry == "ehall") { tryAutoOpenFromEhall(view, url); return }
                     // ISIMS 被拦时页面能加载完但几乎空白（只剩校名），
                     // 等页面渲染一会儿再查正文，太短就提示换 App 内入口。
@@ -303,34 +326,55 @@ class ParcelWebActivity : Activity() {
         } else web.loadUrl(mobileUrl())
     }
 
-    /** 返回 true 表示已拦截（非 http/https 不交给 WebView 加载）。 */
+    /** 跳转被拦截时的提示，节流避免页面反复触发时刷屏。 */
+    private fun schemeToast() {
+        val now = System.currentTimeMillis()
+        if (now - lastSchemeToastAt < 8000) return
+        lastSchemeToastAt = now
+        toast("已拦截跳转到外部App，留在本软件里继续")
+    }
+
+    /**
+     * 页面加载后注入：隐藏「打开拼多多APP」等拉起按钮，拦截非 http 链接点击。
+     * 身份码页生成中会自动尝试跳 App，靠这里 + handleScheme 双重拦截留在 App 内。
+     */
+    private fun injectStayInApp(view: WebView) {
+        view.evaluateJavascript(
+            "(function(){if(window.__unnStay)return;window.__unnStay=1;" +
+            "document.addEventListener('click',function(e){" +
+            "var a=e.target&&e.target.closest?e.target.closest('a'):null;" +
+            "if(a&&a.href&&!/^https?:/i.test(a.href)){e.preventDefault();e.stopPropagation();}" +
+            "},true);" +
+            "function hide(){var els=document.querySelectorAll('a,button,div,span');" +
+            "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();" +
+            "if(t.length<=16&&/^打开.*(APP|App|app)$/.test(t))els[i].style.display='none';}}" +
+            "hide();setInterval(hide,1500);})()",
+            null
+        )
+    }
+
+    /**
+     * 返回 true 表示已拦截：所有非 http/https scheme 一律留在 App 内，
+     * 不再拉起拼多多/淘宝/京东/微信等外部 App（用户明确要留在本软件里）。
+     * intent:// 带网页 fallback 时加载 fallback，其余直接吞掉。
+     */
     private fun handleScheme(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val scheme = Uri.parse(url).scheme?.lowercase()
         if (scheme == "http" || scheme == "https" || scheme == "about" ||
             scheme == "data" || scheme == "blob" || scheme == "javascript") return false
-        if (scheme == "weixin") { toast("留在 App 内打开，不跳微信"); return true }
-        // intent:// 带 fallback 时优先回网页版，避免跳走后回不来
         if (scheme == "intent") {
             val fallback = try {
                 Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
                     .getStringExtra("browser_fallback_url")
             } catch (e: Exception) { null }
-            if (!fallback.isNullOrBlank()) {
+            if (!fallback.isNullOrBlank() && fallback.startsWith("http")) {
                 web.loadUrl(fallback)
                 return true
             }
         }
-        return try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            true
-        } catch (e: ActivityNotFoundException) {
-            toast("没装对应App或无法拉起，已留在网页版")
-            true
-        } catch (e: Exception) {
-            toast("已留在网页版，登录后可继续查看")
-            true
-        }
+        schemeToast()
+        return true
     }
 
     /** 学校站点：带微信 WebView 的请求头加载，尽量过学校的微信校验。 */

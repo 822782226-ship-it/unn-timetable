@@ -21,8 +21,8 @@ android {
         applicationId = "cn.unn.timetable"
         minSdk = 24
         targetSdk = 34
-        versionCode = 26
-        versionName = "1.6.8"
+        versionCode = 27
+        versionName = "1.6.9"
     }
 
     signingConfigs {
