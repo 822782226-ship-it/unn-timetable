@@ -14,6 +14,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
@@ -37,6 +38,18 @@ class ParcelWebActivity : Activity() {
     private var platform = "taobao"
     private var mode = "parcel" // parcel 包裹 / identity 官方身份码
     private var desktop = false
+    private var schoolFailureShown = false
+
+    // 学校一卡通/ISIMS 在微信里靠公众号授权免密进入，普通 WebView 打开
+    // 会报 ERR_HTTP_RESPONSE_CODE_FAILURE 或只剩空白页。先用微信内置
+    // 浏览器标识（UA + X-Requested-With）尝试；仍被拦时提示去微信公众号，
+    // 微信的登录态 App 拿不到，不能承诺在 App 内直接打开。
+    private val wechatUserAgent =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7 Build/TQ3A.230805.001; wv) " +
+            "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 " +
+            "Chrome/116.0.0.0 Mobile Safari/537.36 XWEB/1160065 MMWEBSDK/20231202 " +
+            "MMWEBID/1234 MicroMessenger/8.0.47.2560(0x28002F35) WeChat/arm64 " +
+            "NetType/WIFI Language/zh_CN ABI/arm64"
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -51,7 +64,7 @@ class ParcelWebActivity : Activity() {
             "last-mile-fe/end-collect-platform/identity-code"
     }
 
-    /** 学校站点（宿舍电量 / 一卡通）：没有取件码提取和二维码登录，改刷新/浏览器打开。 */
+    /** 学校站点（宿舍电量 / 一卡通）：没有取件码提取和二维码登录，改刷新/去微信打开。 */
     private val isSchool: Boolean get() = platform == "electric" || platform == "card"
 
     private fun mobileUrl(): String = if (mode == "identity") identityUrl() else when (platform) {
@@ -121,14 +134,11 @@ class ParcelWebActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
         })
         if (isSchool) {
-            barButton("刷新", 0.9f) { web.reload() }
-            barButton("浏览器打开", 1.1f) {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mobileUrl())))
-                } catch (e: Exception) {
-                    toast("没找到浏览器，已留在 App 内打开")
-                }
+            barButton("刷新", 0.9f) {
+                schoolFailureShown = false
+                loadSchool(web.url ?: mobileUrl())
             }
+            barButton("去微信打开", 1.1f) { showWeChatGuide() }
         } else {
             barButton("二维码登录", 1.1f) {
                 desktop = true
@@ -163,12 +173,12 @@ class ParcelWebActivity : Activity() {
         }
         root.addView(TextView(this).apply {
             text = if (platform == "electric")
-                "学校 ISIMS 水电系统官方页，自己登录后点「用量记录」看宿舍电量实时用量和余额，" +
-                    "充值前确认绑定房间无误。App 不保存你的账号密码；" +
-                    "若页面要求在微信里打开，点右上「浏览器打开」或回微信公众号进入。"
+                "已用微信浏览器标识打开学校 ISIMS 水电系统，点「用量记录」看宿舍电量实时用量和余额，" +
+                    "充值前确认绑定房间无误。App 不保存账号密码；" +
+                    "若仍打不开或空白，说明学校只认微信授权，点右上「去微信打开」从公众号进入。"
             else if (platform == "card")
-                "学校一卡通官方页，自己登录查看消费码、余额和水电费缴费。" +
-                    "App 不保存你的账号密码；若页面要求在微信里打开，点右上「浏览器打开」或回微信公众号进入。"
+                "已用微信浏览器标识打开学校一卡通，查看消费码、余额和水电费缴费。" +
+                    "App 不保存账号密码；若仍打不开或空白，说明学校只认微信授权，点右上「去微信打开」从公众号进入。"
             else if (mode == "identity" && platform == "sf")
                 "顺丰网页版无独立身份码，这里打开顺丰官方登录/查件页，自己登录查看包裹，App 不保存账号密码。"
             else if (mode == "identity")
@@ -209,7 +219,41 @@ class ParcelWebActivity : Activity() {
                         error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) {
                         toast("已留在网页版，登录后可继续查看")
                         view.loadUrl(mobileUrl())
+                    } else if (isSchool && request.isForMainFrame) {
+                        // 如一卡通的 ERR_HTTP_RESPONSE_CODE_FAILURE
+                        showSchoolFailure()
                     }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView, request: WebResourceRequest,
+                    errorResponse: WebResourceResponse
+                ) {
+                    if (isSchool && request.isForMainFrame &&
+                        errorResponse.statusCode >= 400) {
+                        showSchoolFailure()
+                    }
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (!isSchool) return
+                    // ISIMS 被拦时页面能加载完但几乎空白（只剩校名），
+                    // 等页面渲染一会儿再查正文，太短就提示去微信公众号。
+                    view.postDelayed({
+                        if (isFinishing || schoolFailureShown) return@postDelayed
+                        view.evaluateJavascript(
+                            "(function(){return document.body?document.body.innerText:'';})()"
+                        ) { raw ->
+                            val text = try {
+                                JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                            } catch (e: Exception) { "" }
+                            val t = text.trim()
+                            if (t.length < 20 || t.contains("请在微信") ||
+                                t.contains("微信客户端打开")) {
+                                showSchoolFailure()
+                            }
+                        }
+                    }, 2500)
                 }
             }
             webChromeClient = WebChromeClient()
@@ -219,7 +263,7 @@ class ParcelWebActivity : Activity() {
         applyUserAgent()
         root.addView(web)
         setContentView(root)
-        web.loadUrl(mobileUrl())
+        if (isSchool) loadSchool(mobileUrl()) else web.loadUrl(mobileUrl())
     }
 
     /** 返回 true 表示已拦截（非 http/https 不交给 WebView 加载）。 */
@@ -228,6 +272,7 @@ class ParcelWebActivity : Activity() {
         val scheme = Uri.parse(url).scheme?.lowercase()
         if (scheme == "http" || scheme == "https" || scheme == "about" ||
             scheme == "data" || scheme == "blob" || scheme == "javascript") return false
+        if (scheme == "weixin") { openWeChat(); return true }
         // intent:// 带 fallback 时优先回网页版，避免跳走后回不来
         if (scheme == "intent") {
             val fallback = try {
@@ -251,8 +296,58 @@ class ParcelWebActivity : Activity() {
         }
     }
 
+    /** 学校站点：带微信 WebView 的请求头加载，尽量过学校的微信校验。 */
+    private fun loadSchool(url: String) {
+        web.loadUrl(url, mapOf("X-Requested-With" to "com.tencent.mm"))
+    }
+
+    private fun openWeChat() {
+        val launch = packageManager.getLaunchIntentForPackage("com.tencent.mm")
+        try {
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+            } else {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("weixin://")))
+            }
+            toast("打开微信后搜学校公众号，从一卡通/水电费缴费进入")
+        } catch (e: Exception) {
+            toast("没找到微信，请手动打开微信进学校公众号")
+        }
+    }
+
+    private fun showWeChatGuide() {
+        AlertDialog.Builder(this)
+            .setTitle("去微信公众号打开")
+            .setMessage("学校一卡通/水电系统在微信里靠公众号授权免密进入，" +
+                "App 拿不到微信的登录状态。点「打开微信」，搜索学校公众号，" +
+                "从一卡通或水电费缴费入口进入，就能看宿舍电量用量记录和余额。")
+            .setPositiveButton("打开微信") { _, _ -> openWeChat() }
+            .setNegativeButton("留在此页", null)
+            .show()
+    }
+
+    /** 微信 UA 也被拦（报错/空白）时的兜底：提示跳微信公众号，不让用户对着错误页。 */
+    private fun showSchoolFailure() {
+        if (!isSchool || schoolFailureShown || isFinishing) return
+        schoolFailureShown = true
+        AlertDialog.Builder(this)
+            .setTitle("学校系统没打开")
+            .setMessage("已经用微信浏览器标识尝试了，还是被学校拦下——" +
+                "一卡通/水电系统只认微信公众号授权，App 内打不开。" +
+                "点「打开微信」，搜索学校公众号，从一卡通或水电费缴费入口进入看用量。")
+            .setPositiveButton("打开微信") { _, _ -> openWeChat() }
+            .setNeutralButton("重新尝试") { _, _ ->
+                schoolFailureShown = false
+                loadSchool(mobileUrl())
+            }
+            .setNegativeButton("留在此页", null)
+            .show()
+    }
+
     private fun applyUserAgent() {
-        web.settings.userAgentString = if (desktop)
+        web.settings.userAgentString = if (isSchool) wechatUserAgent
+        else if (desktop)
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
         else null // 手机版用默认 UA

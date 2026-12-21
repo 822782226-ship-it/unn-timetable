@@ -1736,8 +1736,9 @@ class MainActivity : Activity() {
         }
         content.addView(dormGroup)
         content.addView(text(
-            "宿舍电量在学校 ISIMS 水电系统里看：自己登录后点「用量记录」看实时用量和余额，" +
-                "充值前确认绑定房间无误。App 不保存你的账号密码。",
+            "宿舍电量在学校 ISIMS 水电系统里看：点「用量记录」看实时用量和余额，" +
+                "充值前确认绑定房间无误。学校系统只认微信授权，App 内打不开时会提示去微信公众号。" +
+                "App 不保存你的账号密码。",
             12f, muted
         ).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
 
