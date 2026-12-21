@@ -1,1 +1,1 @@
-{"versionCode": 23, "versionName": "1.6.5", "apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "取件页新增京东身份码/包裹、顺丰包裹官方入口（自己登录，顺丰网页版无独立身份码进官方查件）。"}
+{"apkUrl":"https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk","notes":"生活页新增宿舍水电：宿舍电量用量记录（学校 ISIMS wdkzf.unn.edu.cn）、水电费缴费与一卡通（card.unn.edu.cn）官方页入口，自己登录看实时用量，App 不保存账号密码。","versionCode":24,"versionName":"1.6.6"}

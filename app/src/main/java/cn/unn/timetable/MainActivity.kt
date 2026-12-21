@@ -1722,6 +1722,25 @@ class MainActivity : Activity() {
         })
         content.addView(c)
 
+        // 宿舍水电：学校一卡通 / ISIMS 水电费官方页，自己登录查看实时用量
+        sectionTitle("宿舍水电")
+        val dormGroup = settingGroup()
+        settingRow(dormGroup, "⚡ 宿舍电量 · 用量记录", "ISIMS") {
+            openParcel("electric")
+        }
+        settingRow(dormGroup, "💧 水电费缴费", "一卡通") {
+            openParcel("card")
+        }
+        settingRow(dormGroup, "💳 一卡通", "card.unn.edu.cn", divider = false) {
+            openParcel("card")
+        }
+        content.addView(dormGroup)
+        content.addView(text(
+            "宿舍电量在学校 ISIMS 水电系统里看：自己登录后点「用量记录」看实时用量和余额，" +
+                "充值前确认绑定房间无误。App 不保存你的账号密码。",
+            12f, muted
+        ).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
+
         // 课表设置与主题入口（完整设置页点右上齿轮或这里进入）
         sectionTitle("课表设置与主题")
         val entryGroup = settingGroup()

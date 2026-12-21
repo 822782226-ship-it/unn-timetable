@@ -22,8 +22,11 @@ import android.widget.Toast
 import org.json.JSONTokener
 
 /**
- * 淘宝 / 拼多多 / 京东 / 顺丰包裹网页入口：打开官方页面，用户自己登录查看包裹和取件码。
- * App 不索要、不保存账号密码；登录态由 WebView Cookie 保持在本机。
+ * 官方网页入口：淘宝 / 拼多多 / 京东 / 顺丰包裹与身份码，
+ * 以及学校一卡通（card.unn.edu.cn）和 ISIMS 水电费（wdkzf.unn.edu.cn，
+ * 宿舍电量实时用量在「用量记录」里）。
+ * 打开官方页面，用户自己登录查看；App 不索要、不保存账号密码，
+ * 登录态由 WebView Cookie 保持在本机。
  * 「提取本页取件码」只读取当前页面文字，用与短信粘贴相同的规则提取。
  * 「二维码登录」切桌面版官方登录页，用对应平台 App 扫码登录。
  */
@@ -48,7 +51,14 @@ class ParcelWebActivity : Activity() {
             "last-mile-fe/end-collect-platform/identity-code"
     }
 
+    /** 学校站点（宿舍电量 / 一卡通）：没有取件码提取和二维码登录，改刷新/浏览器打开。 */
+    private val isSchool: Boolean get() = platform == "electric" || platform == "card"
+
     private fun mobileUrl(): String = if (mode == "identity") identityUrl() else when (platform) {
+        // 学校 ISIMS 智能收费系统（水电费）：自己登录，点「用量记录」看宿舍电量实时用量
+        "electric" -> "https://wdkzf.unn.edu.cn/"
+        // 学校一卡通：消费码、卡片充值、水电费缴费入口
+        "card" -> "https://card.unn.edu.cn/"
         "pinduoduo" -> "https://mobile.yangkeduo.com/orders.html"
         // 京东手机版订单列表（自己登录看物流/取件码）
         "jd" -> "https://wqs.jd.com/order/orderlist_merge.shtml"
@@ -74,6 +84,8 @@ class ParcelWebActivity : Activity() {
             "pinduoduo" -> "拼多多"
             "jd" -> "京东"
             "sf" -> "顺丰"
+            "electric" -> "宿舍电量"
+            "card" -> "一卡通"
             else -> "淘宝"
         }
 
@@ -96,43 +108,68 @@ class ParcelWebActivity : Activity() {
         }
         barButton("‹ 返回", 0.8f) { finish() }
         bar.addView(TextView(this).apply {
-            text = when { mode == "identity" && platform == "sf" -> "顺丰 查件"; mode == "identity" -> "$name 身份码"; else -> "$name 包裹" }
+            text = when {
+                isSchool -> name
+                mode == "identity" && platform == "sf" -> "顺丰 查件"
+                mode == "identity" -> "$name 身份码"
+                else -> "$name 包裹"
+            }
             textSize = 17f
             setTextColor(theme.ink)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
         })
-        barButton("二维码登录", 1.1f) {
-            desktop = true
-            applyUserAgent()
-            web.loadUrl(qrLoginUrl())
-            toast("桌面版官方登录页，用${name}App扫码登录，登录后点「手机版」" +
-                if (mode == "identity") "出示身份码" else "看包裹")
-        }
-        barButton("手机版", 0.9f) {
-            desktop = false
-            applyUserAgent()
-            web.loadUrl(mobileUrl())
+        if (isSchool) {
+            barButton("刷新", 0.9f) { web.reload() }
+            barButton("浏览器打开", 1.1f) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mobileUrl())))
+                } catch (e: Exception) {
+                    toast("没找到浏览器，已留在 App 内打开")
+                }
+            }
+        } else {
+            barButton("二维码登录", 1.1f) {
+                desktop = true
+                applyUserAgent()
+                web.loadUrl(qrLoginUrl())
+                toast("桌面版官方登录页，用${name}App扫码登录，登录后点「手机版」" +
+                    if (mode == "identity") "出示身份码" else "看包裹")
+            }
+            barButton("手机版", 0.9f) {
+                desktop = false
+                applyUserAgent()
+                web.loadUrl(mobileUrl())
+            }
         }
         root.addView(bar)
 
-        val actionBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), 0, dp(10), dp(8))
+        if (!isSchool) {
+            val actionBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(10), 0, dp(10), dp(8))
+            }
+            actionBar.addView(Button(this).apply {
+                text = "提取本页取件码"
+                isAllCaps = false; textSize = 15f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(theme.accent)
+                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+                    .apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener { extractFromPage() }
+            })
+            root.addView(actionBar)
         }
-        actionBar.addView(Button(this).apply {
-            text = "提取本页取件码"
-            isAllCaps = false; textSize = 15f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(theme.accent)
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
-                .apply { setMargins(dp(2), 0, dp(2), 0) }
-            setOnClickListener { extractFromPage() }
-        })
-        root.addView(actionBar)
         root.addView(TextView(this).apply {
-            text = if (mode == "identity" && platform == "sf")
+            text = if (platform == "electric")
+                "学校 ISIMS 水电系统官方页，自己登录后点「用量记录」看宿舍电量实时用量和余额，" +
+                    "充值前确认绑定房间无误。App 不保存你的账号密码；" +
+                    "若页面要求在微信里打开，点右上「浏览器打开」或回微信公众号进入。"
+            else if (platform == "card")
+                "学校一卡通官方页，自己登录查看消费码、余额和水电费缴费。" +
+                    "App 不保存你的账号密码；若页面要求在微信里打开，点右上「浏览器打开」或回微信公众号进入。"
+            else if (mode == "identity" && platform == "sf")
                 "顺丰网页版无独立身份码，这里打开顺丰官方登录/查件页，自己登录查看包裹，App 不保存账号密码。"
             else if (mode == "identity")
                 "在官方页面自己登录出示身份码，App 不保存你的账号密码。"
@@ -149,6 +186,9 @@ class ParcelWebActivity : Activity() {
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            // 学校一卡通/水电页可能混排 http 资源，不拦
+            if (isSchool) settings.mixedContentMode =
+                android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             webViewClient = object : WebViewClient() {
                 // 各平台网页常跳转 pinduoduo://、taobao://、jd:// 等 App scheme，
                 // WebView 直接加载会报 ERR_UNKNOWN_URL_SCHEME。拦截后尝试拉起
