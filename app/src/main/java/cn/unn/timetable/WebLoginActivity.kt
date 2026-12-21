@@ -263,7 +263,7 @@ class WebLoginActivity : Activity() {
                 val bytes = java.net.URL(url).openStream().readBytes()
                 runOnUiThread { writeToAlbum(bytes) }
             } catch (e: Exception) {
-                runOnUiThread { Toast.makeText(this, "保存失败：${'$'}{e.message}", Toast.LENGTH_LONG).show() }
+                runOnUiThread { Toast.makeText(this, "保存失败：${e.message}", Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -274,13 +274,13 @@ class WebLoginActivity : Activity() {
             if (b64.isEmpty()) throw Exception("没识别到二维码，先等二维码加载出来")
             writeToAlbum(Base64.decode(b64, Base64.DEFAULT))
         } catch (e: Exception) {
-            Toast.makeText(this, "保存失败：${'$'}{e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "保存失败：${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun writeToAlbum(bytes: ByteArray) {
         try {
-            val name = "unn-login-qr-${'$'}{System.currentTimeMillis()}.png"
+            val name = "unn-login-qr-${System.currentTimeMillis()}.png"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -292,7 +292,7 @@ class WebLoginActivity : Activity() {
             contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
             Toast.makeText(this, "二维码已存相册，打开微信扫一扫选相册图片登录", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "保存失败：${'$'}{e.message}，可截图后微信扫相册", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "保存失败：${e.message}，可截图后微信扫相册", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -608,9 +608,9 @@ class WebLoginActivity : Activity() {
                     if (courses.isEmpty() && grades.isEmpty()) {
                         val d = root.optJSONObject("diag")
                         val diagText = if (d != null)
-                            "诊断：域名${'$'}{d.optString("host")} 表格${'$'}{d.optInt("tables")}个 " +
-                            "框架${'$'}{d.optInt("iframes")}个 文本${'$'}{d.optInt("textLen")}字 " +
-                            "接口${'$'}{d.optString("api")} kbList${'$'}{d.optInt("kb")}条"
+                            "诊断：域名${d.optString("host")} 表格${d.optInt("tables")}个 " +
+                            "框架${d.optInt("iframes")}个 文本${d.optInt("textLen")}字 " +
+                            "接口${d.optString("api")} kbList${d.optInt("kb")}条"
                         else ""
                         Toast.makeText(
                             this@WebLoginActivity,

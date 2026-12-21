@@ -32,7 +32,7 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
-    private var tab = 0 // 0今日 1课表 2成绩 3考试 4我的
+    private var tab = 1 // 0取件码 1课表 2学分 3考试 4生活
     private val tabButtons = mutableListOf<Button>()
 
     private val bg = Color.parseColor("#FFF8E7")
@@ -109,7 +109,7 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(6), dp(6), dp(10))
             elevation = dp(8).toFloat()
         }
-        val labels = listOf("今日", "课表", "成绩", "考试", "我的")
+        val labels = listOf("取件码", "课表", "学分", "考试", "生活")
         labels.forEachIndexed { index, label ->
             val btn = Button(this).apply {
                 text = label
@@ -136,9 +136,9 @@ class MainActivity : Activity() {
         }
         content.removeAllViews()
         when (tab) {
-            0 -> renderToday()
+            0 -> renderHome()
             1 -> renderWeek()
-            2 -> renderGrades()
+            2 -> renderCredits()
             3 -> renderExams()
             else -> renderMine()
         }
@@ -215,6 +215,88 @@ class MainActivity : Activity() {
         content.addView(c)
     }
 
+    // ---------- 取件码 / 首页（视频同款一站式） ----------
+    private fun renderHome() {
+        titleView.text = "校园助手"
+        subtitleView.text = "无广告 · 南宁学院 · 第${store.computedWeek()}周"
+        val wd = todayWeekday()
+        val today = store.loadCourses()
+            .filter { it.weekday == wd && courseInWeek(it, store.computedWeek()) }
+            .sortedBy { it.startSection }
+        val c = card(Color.WHITE)
+        c.addView(text("今日课程", 17f, ink, bold = true))
+        c.addView(text(
+            if (today.isEmpty()) "今天没课，或还没导入课表"
+            else today.joinToString("\n") {
+                "${it.startSection}-${it.endSection}节 ${it.name}" +
+                if (it.room.isNotEmpty()) " · ${it.room}" else ""
+            }, 14f, muted).apply { setPadding(0, dp(6), 0, 0) })
+        content.addView(c)
+        val pc = card(Color.WHITE)
+        pc.addView(text("取件码", 17f, ink, bold = true))
+        val codes = store.pickupCodes.lines().filter { it.isNotBlank() }
+        if (codes.isEmpty()) pc.addView(text("还没有取件码，点下面添加", 14f, muted)
+            .apply { setPadding(0, dp(6), 0, 0) })
+        codes.forEach { code ->
+            pc.addView(text(code, 20f, ink, bold = true).apply {
+                setPadding(0, dp(8), 0, 0)
+                setOnLongClickListener {
+                    store.pickupCodes = codes.filter { it != code }.joinToString("\n")
+                    toast("已删除"); render(); true
+                }
+            })
+        }
+        pc.addView(text("长按取件码删除", 12f, muted).apply { setPadding(0, dp(6), 0, 0) })
+        content.addView(pc)
+        val add = Button(this).apply {
+            text = "＋ 添加取件码"; isAllCaps = false; textSize = 16f
+            setTextColor(Color.WHITE); background = rounded(accent, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            setOnClickListener {
+                val input = EditText(this@MainActivity).apply { hint = "如 3-2-5012 菜鸟驿站" }
+                AlertDialog.Builder(this@MainActivity).setTitle("添加取件码")
+                    .setView(input)
+                    .setPositiveButton("保存") { _, _ ->
+                        val v = input.text.toString().trim()
+                        if (v.isNotEmpty()) {
+                            store.pickupCodes = (codes + v).joinToString("\n")
+                            render()
+                        }
+                    }.setNegativeButton("取消", null).show()
+            }
+        }
+        content.addView(add)
+    }
+
+    // ---------- 学分 ----------
+    private fun renderCredits() {
+        titleView.text = "学分"
+        val grades = store.loadGrades()
+        val totalCredit = grades.sumOf { it.credit.toDoubleOrNull() ?: 0.0 }
+        val weighted = grades.sumOf {
+            (it.credit.toDoubleOrNull() ?: 0.0) * (it.point.toDoubleOrNull() ?: 0.0)
+        }
+        subtitleView.text = if (grades.isEmpty()) "同步成绩后显示"
+            else "已修 ${"%.1f".format(totalCredit)} 学分" +
+                if (totalCredit > 0) " · 平均绩点 ${"%.2f".format(weighted / totalCredit)}" else ""
+        if (grades.isEmpty()) {
+            emptyHint("还没有成绩数据。去「生活」登录教务同步课表、成绩、考试。")
+            return
+        }
+        grades.forEachIndexed { i, g ->
+            val c = card(cardColors[i % cardColors.size])
+            c.addView(text(g.course, 16f, ink, bold = true))
+            c.addView(text(
+                listOf("成绩 ${g.score}",
+                    if (g.credit.isNotEmpty()) "${g.credit} 学分" else "",
+                    if (g.point.isNotEmpty()) "绩点 ${g.point}" else "")
+                    .filter { it.isNotEmpty() }.joinToString(" · "),
+                13f, muted).apply { setPadding(0, dp(4), 0, 0) })
+            content.addView(c)
+        }
+    }
+
     // ---------- 今日 ----------
     private fun renderToday() {
         val dateStr = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date())
@@ -280,20 +362,72 @@ class MainActivity : Activity() {
 
         val all = store.loadCourses()
         if (all.isEmpty()) {
-            emptyHint("课表是空的。去「我的」同步教务课表，或手动加课。")
+            emptyHint("课表是空的。去「生活」登录教务一键导入，或手动加课。")
             return
         }
+        // 周视图彩色课程块（视频同款）：7 列星期 × 节次行
+        val week = store.currentWeek
+        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        headerRow.addView(text("", 11f, muted).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
         for (wd in 1..7) {
-            val dayCourses = all
-                .filter { it.weekday == wd && courseInWeek(it, store.computedWeek()) }
-                .sortedBy { it.startSection }
-            if (dayCourses.isEmpty()) continue
-            content.addView(text(
-                weekdayName(wd) + if (wd == todayWeekday()) "（今天）" else "",
-                16f, ink, bold = true
-            ).apply { setPadding(dp(4), dp(10), 0, dp(8)) })
-            dayCourses.forEachIndexed { i, c -> courseCard(c, wd + i) }
+            headerRow.addView(text(weekdayName(wd), 11f,
+                if (wd == todayWeekday()) accent else muted, bold = wd == todayWeekday()).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
         }
+        content.addView(headerRow)
+        var section = 1
+        while (section <= 12) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(64))
+            }
+            row.addView(text("$section", 11f, muted).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.MATCH_PARENT)
+            })
+            for (wd in 1..7) {
+                val course = all.firstOrNull {
+                    it.weekday == wd && section in it.startSection..it.endSection &&
+                    courseInWeek(it, week)
+                }
+                val cell = TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                        .apply { setMargins(dp(1), dp(1), dp(1), dp(1)) }
+                    textSize = 10f
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    if (course != null && section == course.startSection) {
+                        text = course.name + if (course.room.isNotEmpty()) "\n${course.room}" else ""
+                        setTextColor(ink)
+                        background = rounded(
+                            cardColors[(course.name.hashCode() and 0x7fffffff) % cardColors.size], 8)
+                        setOnClickListener {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(course.name)
+                                .setMessage("${weekdayName(course.weekday)} 第${course.startSection}-${course.endSection}节" +
+                                    (if (course.weeks.isNotEmpty()) "\n周次：${course.weeks}" else "") +
+                                    (if (course.room.isNotEmpty()) "\n教室：${course.room}" else "") +
+                                    (if (course.teacher.isNotEmpty()) "\n教师：${course.teacher}" else ""))
+                                .setPositiveButton("知道了", null).show()
+                        }
+                    } else if (course != null) {
+                        background = rounded(
+                            cardColors[(course.name.hashCode() and 0x7fffffff) % cardColors.size], 8)
+                    } else {
+                        background = rounded(Color.WHITE, 8)
+                    }
+                }
+                row.addView(cell)
+            }
+            content.addView(row)
+            section++
+        }
+        content.addView(text("点课程块看详情 · 长按列表课程可删除", 12f, muted)
+            .apply { setPadding(dp(4), dp(10), 0, 0) })
     }
 
     // ---------- 成绩 ----------

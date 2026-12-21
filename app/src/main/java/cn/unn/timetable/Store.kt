@@ -43,6 +43,11 @@ class Store(context: Context) {
         } catch (e: Exception) { currentWeek }
     }
 
+    /** 取件码备忘，一行一个。 */
+    var pickupCodes: String
+        get() = prefs.getString("pickup_codes", "") ?: ""
+        set(v) = prefs.edit().putString("pickup_codes", v).apply()
+
     var lastSync: String
         get() = prefs.getString("last_sync", "") ?: ""
         set(v) = prefs.edit().putString("last_sync", v).apply()
