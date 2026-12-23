@@ -1749,81 +1749,342 @@ class MainActivity : Activity() {
     }
 
     // ---------- 生活 / 我的 ----------
-    /** 考试页：考试安排 + 成绩查询两个项目。 */
+    // ---------- 考试 / 成绩：一目了然 + 导出 ----------
+    private val red = Color.rgb(220, 38, 38)
+
+    private fun isFailed(g: Grade): Boolean {
+        val num = g.score.toDoubleOrNull()
+        return (num != null && num < 60) || g.score.contains("不合格") ||
+            g.score.contains("不及格") || g.score.contains("未通过")
+    }
+
+    /** 解析考试时间里的日期，如 2027-01-05(09:00-11:00) / 2027-01-05 09:00。 */
+    private fun examDate(e: Exam): Calendar? {
+        val m = Regex("""(\d{4})[-/](\d{1,2})[-/](\d{1,2})""").find(e.time) ?: return null
+        return Calendar.getInstance().apply {
+            set(m.groupValues[1].toInt(), m.groupValues[2].toInt() - 1,
+                m.groupValues[3].toInt(), 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    }
+
+    private fun examClock(e: Exam): String {
+        val range = Regex("""(\d{1,2}:\d{2})\s*[-~至]\s*(\d{1,2}:\d{2})""").find(e.time)
+        if (range != null) return "${range.groupValues[1]}-${range.groupValues[2]}"
+        return Regex("""\d{1,2}:\d{2}""").find(e.time)?.value ?: ""
+    }
+
+    /** 距考试还有几天（按日期算，今天=0）。 */
+    private fun examDaysLeft(e: Exam): Int? {
+        val d = examDate(e) ?: return null
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        return ((d.timeInMillis - today.timeInMillis) / 86400000L).toInt()
+    }
+
+    private fun countdownLabel(days: Int?): String = when {
+        days == null -> ""
+        days < 0 -> "已结束"
+        days == 0 -> "就是今天！"
+        days == 1 -> "明天考"
+        else -> "还有 $days 天"
+    }
+
+    private fun fmtNum(v: Double): String =
+        if (v == v.toLong().toDouble()) v.toLong().toString()
+        else String.format(Locale.CHINA, "%.2f", v).trimEnd('0').trimEnd('.')
+
+    /** 总学分 / 通过学分 / 平均绩点（学分加权）/ 不合格门数。 */
+    private fun gradeSummary(grades: List<Grade>): List<Pair<String, String>> {
+        var totalCredit = 0.0; var passCredit = 0.0
+        var weighted = 0.0; var weightedCredit = 0.0
+        var pointSum = 0.0; var pointCount = 0; var failed = 0
+        for (g in grades) {
+            val credit = g.credit.toDoubleOrNull()
+            val point = g.point.toDoubleOrNull()
+            if (credit != null) {
+                totalCredit += credit
+                if (!isFailed(g)) passCredit += credit
+            }
+            if (point != null) {
+                pointSum += point; pointCount++
+                if (credit != null && credit > 0) {
+                    weighted += point * credit; weightedCredit += credit
+                }
+            }
+            if (isFailed(g)) failed++
+        }
+        val avg = when {
+            weightedCredit > 0 -> weighted / weightedCredit
+            pointCount > 0 -> pointSum / pointCount
+            else -> null
+        }
+        return listOf(
+            "总学分" to fmtNum(totalCredit),
+            "通过学分" to fmtNum(passCredit),
+            "平均绩点" to (avg?.let { String.format(Locale.CHINA, "%.2f", it) } ?: "—"),
+            "不合格" to "$failed 门"
+        )
+    }
+
+    private fun examExportText(exams: List<Exam>): String {
+        val sb = StringBuilder("📝 我的考试安排（共 ${exams.size} 门）\n")
+        val week = listOf("", "周日", "周一", "周二", "周三", "周四", "周五", "周六")
+        for (e in exams) {
+            val d = examDate(e)
+            val dateStr = if (d != null)
+                "${d.get(Calendar.MONTH) + 1}月${d.get(Calendar.DAY_OF_MONTH)}日" +
+                    "（${week[d.get(Calendar.DAY_OF_WEEK)]}）"
+            else e.time
+            sb.append("\n【${e.course}】${countdownLabel(examDaysLeft(e))}\n")
+            sb.append("🕐 $dateStr ${examClock(e)}\n".trimEnd() + "\n")
+            if (e.room.isNotEmpty()) sb.append("📍 地点：${e.room}\n")
+            if (e.seat.isNotEmpty()) sb.append("💺 座位：${e.seat}\n")
+        }
+        sb.append("\n—— 南院课表导出，以教务系统为准")
+        return sb.toString()
+    }
+
+    private fun gradeExportText(grades: List<Grade>): String {
+        val sb = StringBuilder("🎓 我的成绩单（共 ${grades.size} 门）\n")
+        sb.append(gradeSummary(grades).joinToString(" · ") { "${it.first} ${it.second}" } + "\n")
+        grades.groupBy { it.term.ifEmpty { "其他" } }
+            .entries.sortedByDescending { it.key }
+            .forEach { (term, list) ->
+                sb.append("\n【$term】\n")
+                for (g in list) {
+                    sb.append("${g.course}：${g.score}")
+                    if (g.credit.isNotEmpty()) sb.append("（学分 ${g.credit}")
+                    if (g.point.isNotEmpty()) sb.append(" · 绩点 ${g.point}")
+                    if (g.credit.isNotEmpty() || g.point.isNotEmpty()) sb.append("）")
+                    if (isFailed(g)) sb.append(" ⚠️不合格")
+                    sb.append("\n")
+                }
+            }
+        sb.append("\n—— 南院课表导出，以教务系统为准")
+        return sb.toString()
+    }
+
+    private fun shareText(title: String, body: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, title)
+            putExtra(android.content.Intent.EXTRA_TEXT, body)
+        }
+        startActivity(android.content.Intent.createChooser(intent, title))
+    }
+
+    private fun copyText(label: String, body: String) {
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, body))
+        toast("已复制，去微信/QQ粘贴发送")
+    }
+
+    /** 分区标题 + 右侧「分享 / 复制」导出按钮（有数据才显示）。 */
+    private fun sectionTitleWithExport(
+        title: String, exportTitle: String, body: () -> String, hasData: Boolean
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(12), 0, dp(8))
+        }
+        row.addView(View(this).apply {
+            background = rounded(accent, 3)
+            layoutParams = LinearLayout.LayoutParams(dp(4), dp(18))
+                .apply { rightMargin = dp(8) }
+        })
+        row.addView(text(title, 17f, ink, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (hasData) {
+            fun pill(label: String, action: () -> Unit) = Button(this).apply {
+                text = label; isAllCaps = false; textSize = 13f
+                setTextColor(accent); background = rounded(soft, 20, line)
+                layoutParams = LinearLayout.LayoutParams(dp(72), dp(38))
+                    .apply { leftMargin = dp(8) }
+                setOnClickListener { action() }
+            }
+            row.addView(pill("📤 分享") { shareText(exportTitle, body()) })
+            row.addView(pill("📋 复制") { copyText(exportTitle, body()) })
+        }
+        content.addView(row)
+    }
+
+    /** 考试页：考试安排 + 成绩查询，一目了然卡片 + 导出分享。 */
     private fun renderExam() {
         titleView.text = "考试"
         subtitleView.text = "南宁学院 · 正方教务 jw.unn.edu.cn"
-        // 考试地址查询：登录教务进考试信息查询，导入后在这里看时间/地点/座位
-        sectionTitle("考试安排")
-        val examGroup = settingGroup()
-        settingRow(examGroup, "📝 查询考试时间 / 地点 / 座位", "教务") { goExam() }
-        settingRow(examGroup, "🎓 查询各科成绩 / 学分 / 绩点", "教务", divider = false) { goGrade() }
-        content.addView(examGroup)
-        val exams = store.loadExams().sortedBy { it.time }
+        val exams = store.loadExams()
+            .sortedWith(compareBy({ examDate(it)?.timeInMillis ?: Long.MAX_VALUE }, { it.time }))
+        sectionTitleWithExport("考试安排", "我的考试安排",
+            { examExportText(exams) }, exams.isNotEmpty())
         if (exams.isEmpty()) {
-            content.addView(text(
-                "还没导入考试安排。点上面登录教务（扫码或账号密码），" +
-                    "会自动进入考试信息查询并导入，之后在这里直接看。",
-                12f, muted
-            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
+            emptyHint("还没导入考试安排。点下面「刷新考试安排」登录教务（扫码或账号密码），" +
+                "会自动进入考试信息查询并导入，之后在这里直接看。")
         } else {
+            val upcoming = exams.filter { (examDaysLeft(it) ?: 0) >= 0 }
+            val next = upcoming.firstOrNull()
+            if (next != null) {
+                val c = card(soft)
+                c.addView(text("⏰ 下一门：${next.course}", 16f, ink, bold = true))
+                c.addView(text(
+                    "${countdownLabel(examDaysLeft(next))} · ${next.time}" +
+                        if (next.room.isNotEmpty()) " · ${next.room}" else "",
+                    14f, accent, bold = true).apply { setPadding(0, dp(6), 0, 0) })
+                content.addView(c)
+            }
+            val week = listOf("", "周日", "周一", "周二", "周三", "周四", "周五", "周六")
             exams.forEach { e ->
+                val days = examDaysLeft(e)
+                val d = examDate(e)
                 val ec = card(surface)
-                ec.addView(text(e.course, 16f, ink, bold = true))
-                val detail = listOf(
-                    if (e.time.isNotEmpty()) "🕐 ${e.time}" else "",
-                    if (e.room.isNotEmpty()) "📍 ${e.room}" else "",
-                    if (e.seat.isNotEmpty()) "座位 ${e.seat}" else ""
-                ).filter { it.isNotEmpty() }.joinToString("\n")
-                if (detail.isNotEmpty()) ec.addView(text(detail, 14f, muted)
-                    .apply { setPadding(0, dp(6), 0, 0) })
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                // 左：日期块
+                val dateBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = rounded(soft, 14)
+                    setPadding(dp(6), dp(10), dp(6), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { rightMargin = dp(14) }
+                }
+                if (d != null) {
+                    dateBox.addView(text("${d.get(Calendar.MONTH) + 1}月", 13f, muted, bold = true))
+                    dateBox.addView(text("${d.get(Calendar.DAY_OF_MONTH)}", 26f, accent, bold = true))
+                    dateBox.addView(text(week[d.get(Calendar.DAY_OF_WEEK)], 12f, muted))
+                } else {
+                    dateBox.addView(text("待定", 15f, muted, bold = true))
+                }
+                row.addView(dateBox)
+                // 右：课程 + 时间/地点/座位 + 倒计时
+                val info = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val titleRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                titleRow.addView(text(e.course, 17f, ink, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (days != null) {
+                    val urgent = days in 0..3
+                    titleRow.addView(text(countdownLabel(days), 12f,
+                        if (urgent) Color.WHITE else accent, bold = true).apply {
+                        background = rounded(if (urgent) red else soft, 12)
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                    })
+                }
+                info.addView(titleRow)
+                val clock = examClock(e)
+                if (clock.isNotEmpty() || d == null)
+                    info.addView(text("🕐 ${if (clock.isNotEmpty()) clock else e.time}",
+                        15f, ink, bold = true).apply { setPadding(0, dp(6), 0, 0) })
+                if (e.room.isNotEmpty())
+                    info.addView(text("📍 ${e.room}", 15f, muted)
+                        .apply { setPadding(0, dp(3), 0, 0) })
+                if (e.seat.isNotEmpty())
+                    info.addView(text("💺 座位 ${e.seat}", 15f, muted)
+                        .apply { setPadding(0, dp(3), 0, 0) })
+                row.addView(info)
+                ec.addView(row)
                 content.addView(ec)
             }
-            content.addView(text("考试安排以学校教务系统为准，临考前点上面再查一次最新地点。",
+            content.addView(text("考试安排以学校教务系统为准，临考前点下面刷新再查一次最新地点。",
                 12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
         }
 
-
-        // 成绩查询（考试页第二项）：
-        // 登录教务进学生成绩查询，导入后按学年学期看，不合格标红
-        content.addView(text("成绩查询", 15f, ink, bold = true)
-            .apply { setPadding(dp(6), dp(12), dp(6), dp(4)) })
         val grades = store.loadGrades()
+        sectionTitleWithExport("成绩查询", "我的成绩单",
+            { gradeExportText(grades) }, grades.isNotEmpty())
         if (grades.isEmpty()) {
-            content.addView(text(
-                "还没导入成绩。点上面成绩查询登录教务（扫码或账号密码），" +
-                    "会自动进入学生成绩查询并导入，之后在这里直接看。",
-                12f, muted
-            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
+            emptyHint("还没导入成绩。点下面「刷新成绩」登录教务（扫码或账号密码），" +
+                "会自动进入学生成绩查询并导入，之后在这里直接看。")
         } else {
+            // 汇总卡：总学分 / 通过学分 / 平均绩点 / 不合格
+            val sc = card(soft)
+            val sumRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            gradeSummary(grades).forEach { (label, value) ->
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val isBad = label == "不合格" && value != "0 门"
+                col.addView(text(value, 20f, if (isBad) red else accent, bold = true))
+                col.addView(text(label, 12f, muted).apply { setPadding(0, dp(2), 0, 0) })
+                sumRow.addView(col)
+            }
+            sc.addView(sumRow)
+            content.addView(sc)
+
             grades.groupBy { it.term.ifEmpty { "其他" } }
                 .entries.sortedByDescending { it.key }
                 .forEach { (term, list) ->
-                    content.addView(text(term, 14f, muted, bold = true)
+                    val termCredit = list.sumOf { it.credit.toDoubleOrNull() ?: 0.0 }
+                    val termFailed = list.count { isFailed(it) }
+                    content.addView(text(
+                        "$term · ${list.size} 门 · 学分 ${fmtNum(termCredit)}" +
+                            if (termFailed > 0) " · 不合格 $termFailed 门" else "",
+                        14f, muted, bold = true)
                         .apply { setPadding(dp(6), dp(8), dp(6), dp(4)) })
-                    list.forEach { g ->
-                        val num = g.score.toDoubleOrNull()
-                        val failed = (num != null && num < 60) ||
-                            g.score.contains("不合格") || g.score.contains("不及格") ||
-                            g.score.contains("未通过")
-                        val gc = card(surface)
-                        gc.addView(text(g.course, 16f, ink, bold = true))
-                        val detail = listOf(
-                            "成绩 ${g.score}",
+                    val gc = card(surface)
+                    list.forEachIndexed { i, g ->
+                        if (i > 0) gc.addView(View(this).apply {
+                            setBackgroundColor(line)
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, 1)
+                                .apply { topMargin = dp(8); bottomMargin = dp(8) }
+                        })
+                        val failed = isFailed(g)
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        val left = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(
+                                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        left.addView(text(g.course, 16f, ink, bold = true))
+                        val sub = listOf(
                             if (g.credit.isNotEmpty()) "学分 ${g.credit}" else "",
                             if (g.point.isNotEmpty()) "绩点 ${g.point}" else ""
                         ).filter { it.isNotEmpty() }.joinToString(" · ")
-                        gc.addView(text(detail, 14f,
-                            if (failed) android.graphics.Color.rgb(220, 38, 38) else muted,
-                            bold = failed)
-                            .apply { setPadding(0, dp(6), 0, 0) })
-                        content.addView(gc)
+                        if (sub.isNotEmpty()) left.addView(text(sub, 13f, muted)
+                            .apply { setPadding(0, dp(3), 0, 0) })
+                        row.addView(left)
+                        row.addView(text(g.score, 22f,
+                            if (failed) red else accent, bold = true))
+                        gc.addView(row)
                     }
+                    content.addView(gc)
                 }
-            content.addView(text("成绩以学校教务系统为准，出分后点上面成绩查询再查一次最新成绩。",
+            content.addView(text("成绩以学校教务系统为准，出分后点下面刷新再查一次最新成绩。",
                 12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
         }
-
+        // 查询只做刷新：导入一次后保存在本地，进考试页直接看上面的列表
+        sectionTitle("刷新数据")
+        val refreshGroup = settingGroup()
+        settingRow(refreshGroup, "🔄 刷新考试安排", "教务") { goExam() }
+        settingRow(refreshGroup, "🔄 刷新成绩", "教务", divider = false) { goGrade() }
+        content.addView(refreshGroup)
+        content.addView(text("导入一次后保存在本机，下次点进考试页直接看，不用再登录查询。",
+            12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
     }
 
     private fun renderMine() {
