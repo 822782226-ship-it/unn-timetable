@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "新增成绩查询，与考试安排放一起：生活页考试安排下面点成绩查询，登录教务自动导入成绩/学分/绩点，按学年学期展示，不合格标红。", "versionCode": 31, "versionName": "1.7.3"}
+{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "底部导航改为取件码/课表/考试/生活，考试页含考试安排和成绩查询：登录教务自动导入考试时间地点座位与成绩学分绩点，不合格标红。", "versionCode": 32, "versionName": "1.7.4"}

@@ -1096,7 +1096,7 @@ class WebLoginActivity : Activity() {
                             store.saveGrades(grades)
                             store.lastSync = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date())
                             Toast.makeText(this@WebLoginActivity,
-                                "导入成功：" + grades.size + " 门成绩，回生活页看", Toast.LENGTH_LONG).show()
+                                "导入成功：" + grades.size + " 门成绩，回考试页看", Toast.LENGTH_LONG).show()
                             finish()
                         }
                         .setNegativeButton("取消", null)
@@ -1176,7 +1176,7 @@ class WebLoginActivity : Activity() {
                             store.saveExams(exams)
                             store.lastSync = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date())
                             Toast.makeText(this@WebLoginActivity,
-                                "导入成功：" + exams.size + " 门考试，回生活页看地点", Toast.LENGTH_LONG).show()
+                                "导入成功：" + exams.size + " 门考试，回考试页看地点", Toast.LENGTH_LONG).show()
                             finish()
                         }
                         .setNegativeButton("取消", null)

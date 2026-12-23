@@ -34,7 +34,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /**
- * 南院课表：取件码 / 课表 / 生活。
+ * 南院课表：取件码 / 课表 / 考试 / 生活。
  * 体验对照超级课程表与 WakeUp：周课表日期行+节次时间+跨节合并彩色块、
  * 左右滑切周、点周次选周、今日时间线、课程详情/编辑、空教室参考。
  * 纯原生 View 程序化 UI，无第三方依赖，浅色风格。
@@ -51,7 +51,7 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
-    private var tab = 1 // 0取件码 1课表 2生活 3课表设置
+    private var tab = 1 // 0取件码 1课表 2考试 3生活 4课表设置
     private val tabViews = mutableListOf<LinearLayout>()
 
     /** 周课表正在看的周；null 表示跟随当前周。 */
@@ -94,7 +94,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // 设置页是同 Activity 内的子页，系统返回先回进设置前的页面，不直接退出
-        if (tab == 3) {
+        if (tab == 4) {
             tab = previousTab
             render()
         } else {
@@ -104,8 +104,8 @@ class MainActivity : Activity() {
     }
 
     private fun openSettings() {
-        if (tab != 3) previousTab = tab
-        tab = 3
+        if (tab != 4) previousTab = tab
+        tab = 4
         render()
     }
 
@@ -282,7 +282,7 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(8), dp(10), dp(12))
             elevation = dp(10).toFloat()
         }
-        val tabs = listOf("📦" to "取件码", "🗓" to "课表", "🌿" to "生活")
+        val tabs = listOf("📦" to "取件码", "🗓" to "课表", "📝" to "考试", "🌿" to "生活")
         tabs.forEachIndexed { index, (icon, label) ->
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -327,16 +327,17 @@ class MainActivity : Activity() {
             label.typeface =
                 if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
-        gearBtn.setTextColor(if (tab == 3) accent else ink)
+        gearBtn.setTextColor(if (tab == 4) accent else ink)
         if (::backBtn.isInitialized) {
-            backBtn.visibility = if (tab == 3) View.VISIBLE else View.GONE
+            backBtn.visibility = if (tab == 4) View.VISIBLE else View.GONE
         }
         titleView.setOnClickListener(null)
         content.removeAllViews()
         when (tab) {
             0 -> renderHome()
             1 -> renderWeek()
-            3 -> renderSettings()
+            2 -> renderExam()
+            4 -> renderSettings()
             else -> renderMine()
         }
     }
@@ -633,7 +634,8 @@ class MainActivity : Activity() {
             "周课表" to { tab = 1; render() },
             "空教室" to { tab = 1; viewedWeek = null; render(); showFreeRooms() },
             "登录导入" to { goImport() },
-            "生活" to { tab = 2; render() }
+            "考试" to { tab = 2; render() },
+            "生活" to { tab = 3; render() }
         )
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1747,6 +1749,83 @@ class MainActivity : Activity() {
     }
 
     // ---------- 生活 / 我的 ----------
+    /** 考试页：考试安排 + 成绩查询两个项目。 */
+    private fun renderExam() {
+        titleView.text = "考试"
+        subtitleView.text = "南宁学院 · 正方教务 jw.unn.edu.cn"
+        // 考试地址查询：登录教务进考试信息查询，导入后在这里看时间/地点/座位
+        sectionTitle("考试安排")
+        val examGroup = settingGroup()
+        settingRow(examGroup, "📝 查询考试时间 / 地点 / 座位", "教务") { goExam() }
+        settingRow(examGroup, "🎓 查询各科成绩 / 学分 / 绩点", "教务", divider = false) { goGrade() }
+        content.addView(examGroup)
+        val exams = store.loadExams().sortedBy { it.time }
+        if (exams.isEmpty()) {
+            content.addView(text(
+                "还没导入考试安排。点上面登录教务（扫码或账号密码），" +
+                    "会自动进入考试信息查询并导入，之后在这里直接看。",
+                12f, muted
+            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
+        } else {
+            exams.forEach { e ->
+                val ec = card(surface)
+                ec.addView(text(e.course, 16f, ink, bold = true))
+                val detail = listOf(
+                    if (e.time.isNotEmpty()) "🕐 ${e.time}" else "",
+                    if (e.room.isNotEmpty()) "📍 ${e.room}" else "",
+                    if (e.seat.isNotEmpty()) "座位 ${e.seat}" else ""
+                ).filter { it.isNotEmpty() }.joinToString("\n")
+                if (detail.isNotEmpty()) ec.addView(text(detail, 14f, muted)
+                    .apply { setPadding(0, dp(6), 0, 0) })
+                content.addView(ec)
+            }
+            content.addView(text("考试安排以学校教务系统为准，临考前点上面再查一次最新地点。",
+                12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
+        }
+
+
+        // 成绩查询（考试页第二项）：
+        // 登录教务进学生成绩查询，导入后按学年学期看，不合格标红
+        content.addView(text("成绩查询", 15f, ink, bold = true)
+            .apply { setPadding(dp(6), dp(12), dp(6), dp(4)) })
+        val grades = store.loadGrades()
+        if (grades.isEmpty()) {
+            content.addView(text(
+                "还没导入成绩。点上面成绩查询登录教务（扫码或账号密码），" +
+                    "会自动进入学生成绩查询并导入，之后在这里直接看。",
+                12f, muted
+            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
+        } else {
+            grades.groupBy { it.term.ifEmpty { "其他" } }
+                .entries.sortedByDescending { it.key }
+                .forEach { (term, list) ->
+                    content.addView(text(term, 14f, muted, bold = true)
+                        .apply { setPadding(dp(6), dp(8), dp(6), dp(4)) })
+                    list.forEach { g ->
+                        val num = g.score.toDoubleOrNull()
+                        val failed = (num != null && num < 60) ||
+                            g.score.contains("不合格") || g.score.contains("不及格") ||
+                            g.score.contains("未通过")
+                        val gc = card(surface)
+                        gc.addView(text(g.course, 16f, ink, bold = true))
+                        val detail = listOf(
+                            "成绩 ${g.score}",
+                            if (g.credit.isNotEmpty()) "学分 ${g.credit}" else "",
+                            if (g.point.isNotEmpty()) "绩点 ${g.point}" else ""
+                        ).filter { it.isNotEmpty() }.joinToString(" · ")
+                        gc.addView(text(detail, 14f,
+                            if (failed) android.graphics.Color.rgb(220, 38, 38) else muted,
+                            bold = failed)
+                            .apply { setPadding(0, dp(6), 0, 0) })
+                        content.addView(gc)
+                    }
+                }
+            content.addView(text("成绩以学校教务系统为准，出分后点上面成绩查询再查一次最新成绩。",
+                12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
+        }
+
+    }
+
     private fun renderMine() {
         titleView.text = "生活"
         subtitleView.text = "南宁学院 · 正方教务 jw.unn.edu.cn"
@@ -1840,77 +1919,6 @@ class MainActivity : Activity() {
             }
         })
         content.addView(c)
-
-        // 考试地址查询：登录教务进考试信息查询，导入后在这里看时间/地点/座位
-        sectionTitle("考试安排")
-        val examGroup = settingGroup()
-        settingRow(examGroup, "📝 查询考试时间 / 地点 / 座位", "教务") { goExam() }
-        settingRow(examGroup, "🎓 查询各科成绩 / 学分 / 绩点", "教务", divider = false) { goGrade() }
-        content.addView(examGroup)
-        val exams = store.loadExams().sortedBy { it.time }
-        if (exams.isEmpty()) {
-            content.addView(text(
-                "还没导入考试安排。点上面登录教务（扫码或账号密码），" +
-                    "会自动进入考试信息查询并导入，之后在这里直接看。",
-                12f, muted
-            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
-        } else {
-            exams.forEach { e ->
-                val ec = card(surface)
-                ec.addView(text(e.course, 16f, ink, bold = true))
-                val detail = listOf(
-                    if (e.time.isNotEmpty()) "🕐 ${e.time}" else "",
-                    if (e.room.isNotEmpty()) "📍 ${e.room}" else "",
-                    if (e.seat.isNotEmpty()) "座位 ${e.seat}" else ""
-                ).filter { it.isNotEmpty() }.joinToString("\n")
-                if (detail.isNotEmpty()) ec.addView(text(detail, 14f, muted)
-                    .apply { setPadding(0, dp(6), 0, 0) })
-                content.addView(ec)
-            }
-            content.addView(text("考试安排以学校教务系统为准，临考前点上面再查一次最新地点。",
-                12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
-        }
-
-
-        // 成绩查询（与考试安排放一起，入口在考试安排组内第二项）：
-        // 登录教务进学生成绩查询，导入后按学年学期看，不合格标红
-        content.addView(text("成绩查询", 15f, ink, bold = true)
-            .apply { setPadding(dp(6), dp(12), dp(6), dp(4)) })
-        val grades = store.loadGrades()
-        if (grades.isEmpty()) {
-            content.addView(text(
-                "还没导入成绩。点考试安排里的成绩查询登录教务（扫码或账号密码），" +
-                    "会自动进入学生成绩查询并导入，之后在这里直接看。",
-                12f, muted
-            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
-        } else {
-            grades.groupBy { it.term.ifEmpty { "其他" } }
-                .entries.sortedByDescending { it.key }
-                .forEach { (term, list) ->
-                    content.addView(text(term, 14f, muted, bold = true)
-                        .apply { setPadding(dp(6), dp(8), dp(6), dp(4)) })
-                    list.forEach { g ->
-                        val num = g.score.toDoubleOrNull()
-                        val failed = (num != null && num < 60) ||
-                            g.score.contains("不合格") || g.score.contains("不及格") ||
-                            g.score.contains("未通过")
-                        val gc = card(surface)
-                        gc.addView(text(g.course, 16f, ink, bold = true))
-                        val detail = listOf(
-                            "成绩 ${g.score}",
-                            if (g.credit.isNotEmpty()) "学分 ${g.credit}" else "",
-                            if (g.point.isNotEmpty()) "绩点 ${g.point}" else ""
-                        ).filter { it.isNotEmpty() }.joinToString(" · ")
-                        gc.addView(text(detail, 14f,
-                            if (failed) android.graphics.Color.rgb(220, 38, 38) else muted,
-                            bold = failed)
-                            .apply { setPadding(0, dp(6), 0, 0) })
-                        content.addView(gc)
-                    }
-                }
-            content.addView(text("成绩以学校教务系统为准，出分后点考试安排里的成绩查询再查一次最新成绩。",
-                12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
-        }
 
         // 课表设置与主题入口（完整设置页点右上齿轮或这里进入）
         sectionTitle("课表设置与主题")
