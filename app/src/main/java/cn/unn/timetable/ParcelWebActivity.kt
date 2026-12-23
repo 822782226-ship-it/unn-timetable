@@ -59,6 +59,20 @@ class ParcelWebActivity : Activity() {
             "last-mile-fe/end-collect-platform/identity-code"
     }
 
+    private fun mobileUrl(): String = if (mode == "identity") identityUrl() else when (platform) {
+        "pinduoduo" -> "https://mobile.yangkeduo.com/orders.html"
+        "jd" -> "https://wqs.jd.com/order/orderlist_merge.shtml"
+        "sf" -> "https://www.sf-express.com/mobile/cn/sc/dynamic_functions/waybill"
+        else -> "https://h5.m.taobao.com/awp/mtb/mtb.htm#!/awp/mtb/olist.htm?tabCode=all"
+    }
+
+    private fun qrLoginUrl(): String = when (platform) {
+        "pinduoduo" -> "https://www.pinduoduo.com/"
+        "jd" -> "https://passport.jd.com/new/login.aspx"
+        "sf" -> "https://www.sf-express.com/chn/sc/login"
+        else -> "https://login.taobao.com/"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
