@@ -431,6 +431,12 @@ class MainActivity : Activity() {
         startActivity(android.content.Intent(this, WebLoginActivity::class.java))
     }
 
+    /** 考试地址查询：登录教务后自动进考试信息查询并导入时间/地点/座位。 */
+    private fun goExam() {
+        startActivity(android.content.Intent(this, WebLoginActivity::class.java)
+            .putExtra("target", "exam"))
+    }
+
     /** 周次文案整理成超表样式：第3-4周 | 第6-8周 | ... */
     private fun prettyWeeks(weeks: String): String =
         weeks.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
@@ -1829,25 +1835,34 @@ class MainActivity : Activity() {
         })
         content.addView(c)
 
-        // 宿舍水电：学校一卡通 / ISIMS 水电费官方页，自己登录查看实时用量
-        sectionTitle("宿舍水电")
-        val dormGroup = settingGroup()
-        settingRow(dormGroup, "⚡ 宿舍电量 · 用量记录", "ISIMS") {
-            openParcel("electric")
+        // 考试地址查询：登录教务进考试信息查询，导入后在这里看时间/地点/座位
+        sectionTitle("考试安排")
+        val examGroup = settingGroup()
+        settingRow(examGroup, "📝 查询考试时间 / 地点 / 座位", "教务") { goExam() }
+        content.addView(examGroup)
+        val exams = store.loadExams().sortedBy { it.time }
+        if (exams.isEmpty()) {
+            content.addView(text(
+                "还没导入考试安排。点上面登录教务（扫码或账号密码），" +
+                    "会自动进入考试信息查询并导入，之后在这里直接看。",
+                12f, muted
+            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
+        } else {
+            exams.forEach { e ->
+                val ec = card(surface)
+                ec.addView(text(e.course, 16f, ink, bold = true))
+                val detail = listOf(
+                    if (e.time.isNotEmpty()) "🕐 ${e.time}" else "",
+                    if (e.room.isNotEmpty()) "📍 ${e.room}" else "",
+                    if (e.seat.isNotEmpty()) "座位 ${e.seat}" else ""
+                ).filter { it.isNotEmpty() }.joinToString("\n")
+                if (detail.isNotEmpty()) ec.addView(text(detail, 14f, muted)
+                    .apply { setPadding(0, dp(6), 0, 0) })
+                content.addView(ec)
+            }
+            content.addView(text("考试安排以学校教务系统为准，临考前点上面再查一次最新地点。",
+                12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
         }
-        settingRow(dormGroup, "💧 水电费缴费", "一卡通") {
-            openParcel("card")
-        }
-        settingRow(dormGroup, "💳 一卡通", "card.unn.edu.cn", divider = false) {
-            openParcel("card")
-        }
-        content.addView(dormGroup)
-        content.addView(text(
-            "宿舍电量就在 App 里看：微信标识直达学校 ISIMS 水电系统点「用量记录」；" +
-                "直达被拦可一网通办扫码登录自动进水电应用，或粘贴微信复制的链接在 App 内打开。" +
-                "充值前确认绑定房间无误，App 不保存你的账号密码。",
-            12f, muted
-        ).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
 
         // 课表设置与主题入口（完整设置页点右上齿轮或这里进入）
         sectionTitle("课表设置与主题")

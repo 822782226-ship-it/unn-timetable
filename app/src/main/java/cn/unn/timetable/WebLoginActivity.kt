@@ -44,11 +44,14 @@ class WebLoginActivity : Activity() {
         private const val EHALL = "https://ehall.unn.edu.cn/"
         // 正方个人课表页（顶层打开，避开一网通办跨域 iframe 抓不到表格的问题）
         private const val JW_KB = "https://jw.unn.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
+        // 正方考试信息查询页（根路径部署，与课表同理不带 /jwglxt 前缀）
+        private const val JW_EXAM = "https://jw.unn.edu.cn/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
     }
 
     private lateinit var web: WebView
     private lateinit var store: Store
     private var scanMode = true
+    private var examMode = false
     // 登录后自动流程（学超级课程表）：进教务 -> 个人课表查询 -> 自动抓课表导入
     private val handler = Handler(Looper.getMainLooper())
     private var clickedJw = false
@@ -67,6 +70,7 @@ class WebLoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        examMode = intent.getStringExtra("target") == "exam"
         val theme = Themes.byId(store.themeId)
 
         val root = LinearLayout(this).apply {
@@ -83,20 +87,23 @@ class WebLoginActivity : Activity() {
             setOnClickListener { finish() }
         })
         bar.addView(TextView(this).apply {
-            text = "登录教务"
+            text = if (examMode) "考试查询 · 登录教务" else "登录教务"
             textSize = 16f
             setTextColor(theme.ink)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setPadding(dp(12), dp(10), 0, 0)
         })
         bar.addView(Button(this).apply {
-            text = "导入本页课表"
+            text = if (examMode) "导入本页考试" else "导入本页课表"
             isAllCaps = false
-            setOnClickListener { grabPage() }
+            setOnClickListener { if (examMode) grabExams() else grabPage() }
         })
         root.addView(bar)
         root.addView(TextView(this).apply {
-            text = "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入教务并导入整学期课表，不用手动点。也可切换账号密码登录。页面太小可双指缩放。"
+            text = if (examMode)
+                "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入考试信息查询并导入考试时间、地点和座位。也可切换账号密码登录。"
+            else
+                "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入教务并导入整学期课表，不用手动点。也可切换账号密码登录。页面太小可双指缩放。"
             textSize = 13f
             setTextColor(theme.muted)
             setPadding(dp(16), 0, dp(16), dp(8))
@@ -190,13 +197,34 @@ class WebLoginActivity : Activity() {
             "function has(x){return t.indexOf(x)>=0;}" +
             "var login=has('微信扫码登录')||(has('密码')&&(has('账号登录')||has('用户登录')));" +
             "var table=(has('的课表')||has('课表信息'))&&(has('星期一')||has('星期二'));" +
+            "var exam=has('考试信息查询')&&(has('课程名称')||has('考试时间'));" +
             "return (table?'T':'-')+(has('个人课表查询')?'K':'-')" +
-            "+(has('教务系统')?'J':'-')+(login?'L':'-')+'|'+location.href;})();"
+            "+(has('教务系统')?'J':'-')+(login?'L':'-')+(exam?'E':'-')" +
+            "+(has('考试信息查询')?'X':'-')+'|'+location.href;})();"
         web.evaluateJavascript(js) { value ->
             val raw = value?.trim()?.trim('"') ?: return@evaluateJavascript
             val flags = raw.substringBefore('|')
             val url = raw.substringAfter('|', "")
             if (flags.length < 4) return@evaluateJavascript
+            if (examMode) {
+                when {
+                    flags.getOrNull(4) == 'E' && autoGrabbedForUrl != url -> {
+                        autoGrabbedForUrl = url
+                        autoMode = true
+                        Toast.makeText(this, "检测到考试安排，正在自动导入…", Toast.LENGTH_SHORT).show()
+                        grabExams()
+                    }
+                    flags[3] == 'L' -> Unit
+                    (flags[0] == 'T' || flags[1] == 'K' || flags[2] == 'J' ||
+                        flags.getOrNull(5) == 'X') && !jumpedToJw -> {
+                        jumpedToJw = true
+                        autoMode = true
+                        Toast.makeText(this, "登录成功，正在打开考试信息查询…", Toast.LENGTH_SHORT).show()
+                        web.loadUrl(JW_EXAM)
+                    }
+                }
+                return@evaluateJavascript
+            }
             when {
                 // 已登录且不在教务域名：顶层跳到教务课表页（iframe 里跨域抓不到，接口也调不了）
                 flags[3] != 'L' && (flags[0] == 'T' || flags[1] == 'K' || flags[2] == 'J') &&
@@ -654,6 +682,169 @@ class WebLoginActivity : Activity() {
         web.evaluateJavascript(js, null)
     }
 
+
+    /**
+     * 抓考试安排：先解析考试信息查询页表格（表头定位课程名称/考试时间/
+     * 考试地点/座位号），再试正方数据接口（路径按当前页目录推导，
+     * 根路径部署为 /kwgl/，不套 /jwglxt 前缀）。失败诊断可复制。
+     */
+    private fun grabExams() {
+        val cur = web.url ?: ""
+        if (!cur.contains("jw.unn.edu.cn")) {
+            jumpedToJw = true
+            autoGrabbedForUrl = ""
+            Toast.makeText(this, "正在进入教务考试信息查询…", Toast.LENGTH_SHORT).show()
+            web.loadUrl(JW_EXAM)
+            return
+        }
+        val js = """
+            (function(){
+            var exams=[], seen={}, diag={host:location.host,path:location.pathname,tables:0,iframes:0,textLen:0,pageExams:0,term:'',apiAttempts:[]};
+            function txt(el){
+            try{
+            var c=el.cloneNode(true);
+            c.querySelectorAll('br').forEach(function(b){ b.replaceWith(document.createTextNode(' '));});
+            return (c.textContent||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+            }catch(e){ return ((el.textContent||'')+'').replace(/\s+/g,' ').trim();}
+            }
+            function addExam(course,time,room,seat){
+            course=(course||'').trim(); time=(time||'').trim();
+            room=(room||'').trim(); seat=(seat||'').trim();
+            if(!course||course.length<2||course.length>60) return;
+            if(/课程名称|考试名称/.test(course)) return;
+            if(!time&&!room) return;
+            var key=[course,time,room,seat].join('|');
+            if(seen[key]) return;
+            seen[key]=1;
+            exams.push({course:course,time:time,room:room,seat:seat});
+            }
+            diag.iframes=document.querySelectorAll('iframe,frame').length;
+            diag.textLen=document.body?document.body.innerText.length:0;
+            var docs=[document];
+            document.querySelectorAll('iframe,frame').forEach(function(f){
+            try{ if(f.contentDocument) docs.push(f.contentDocument);}catch(e){}
+            });
+            docs.forEach(function(doc){
+            doc.querySelectorAll('table').forEach(function(table){
+            diag.tables++;
+            var trs=table.querySelectorAll('tr');
+            var header=null,map={};
+            for(var r=0;r<trs.length;r++){
+            var cells=trs[r].cells||[];
+            var texts=[];
+            for(var i=0;i<cells.length;i++) texts.push(txt(cells[i]));
+            if(header===null){
+            var m={};
+            texts.forEach(function(t,idx){
+            if(/课程名称/.test(t)) m.course=idx;
+            else if(/考试时间/.test(t)) m.time=idx;
+            else if(/考试地点|考试教室|考场/.test(t)) m.room=idx;
+            else if(/座位/.test(t)) m.seat=idx;
+            });
+            if(m.course!==undefined&&(m.time!==undefined||m.room!==undefined)){
+            header=r; map=m; continue;
+            }
+            }else{
+            addExam(texts[map.course],map.time!==undefined?texts[map.time]:'',
+            map.room!==undefined?texts[map.room]:'',
+            map.seat!==undefined?texts[map.seat]:'');
+            }
+            }
+            });
+            });
+            diag.pageExams=exams.length;
+            function send(){ UnnBridge.onGrabExams(JSON.stringify({exams:exams,diag:diag}),
+            document.title, location.href); }
+            function selInfo(id,name){
+              var el=document.querySelector('#'+id)||document.querySelector('select[name="'+name+'"]');
+              if(!el) return {value:'',text:''};
+              var opt=el.options&&el.selectedIndex>=0?el.options[el.selectedIndex]:null;
+              return {value:el.value||'',text:opt?(opt.text||'').trim():''};
+            }
+            function termCombos(){
+              var a=selInfo('xnm','xnm'), b=selInfo('xqm','xqm');
+              var combos=[], seenCombo={};
+              function push(xnm,xqm,src){
+                if(!xnm||!xqm) return;
+                var k=xnm+'/'+xqm;
+                if(seenCombo[k]) return;
+                seenCombo[k]=1; combos.push({xnm:''+xnm,xqm:''+xqm,src:src});
+              }
+              var yearM=(a.text+' '+a.value).match(/(20\d{2})/);
+              var termMap={'1':'3','2':'12','3':'16'};
+              var codeFromText=termMap[b.text.replace(/\s/g,'')]||'';
+              var codeFromValue=(b.value==='3'||b.value==='12'||b.value==='16')?b.value:'';
+              if(yearM) push(yearM[1],codeFromText||codeFromValue,'下拉显示归一化');
+              push(a.value,b.value,'下拉原始value');
+              var d=new Date(),y=d.getFullYear(),m=d.getMonth()+1;
+              if(m>=8) push(y,'3','日期推算');
+              else if(m===1) push(y-1,'3','日期推算');
+              else push(y-1,'12','日期推算');
+              diag.term='学年下拉 value='+a.value+' 显示='+a.text+
+                '；学期下拉 value='+b.value+' 显示='+b.text+
+                '；尝试组合 '+combos.map(function(c){return 'xnm='+c.xnm+',xqm='+c.xqm+'('+c.src+')';}).join(' / ');
+              return combos;
+            }
+            var pageExams=exams, pageSeen=seen;
+            var dir=location.pathname.replace(/[^\/]*$/,'');
+            var bases=[];
+            [dir,'/kwgl/','/jwglxt/kwgl/'].forEach(function(b){
+              if(b&&bases.indexOf(b)<0) bases.push(b);
+            });
+            var attempts=[];
+            termCombos().forEach(function(c){
+              bases.forEach(function(b){
+                attempts.push({url:b+'kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',combo:c});
+              });
+            });
+            function tryApi(i){
+              if(i>=attempts.length){ exams=pageExams; seen=pageSeen; send(); return; }
+              var at=attempts[i];
+              var body='xnm='+encodeURIComponent(at.combo.xnm)+'&xqm='+encodeURIComponent(at.combo.xqm)+
+                '&ksmcdmb_id=&kch=&kc=&ksrq=&_search=false&nd='+Date.now()+
+                '&queryModel.showCount=100&queryModel.currentPage=1'+
+                '&queryModel.sortName=&queryModel.sortOrder=asc&time=0';
+              var label=at.url+' xnm='+at.combo.xnm+' xqm='+at.combo.xqm;
+              fetch(at.url,{method:'POST',credentials:'include',
+                headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
+                'X-Requested-With':'XMLHttpRequest'},body:body})
+              .then(function(r){ return r.text().then(function(t){return {status:r.status,t:t};}); })
+              .then(function(res){
+                var note=label+' -> HTTP '+res.status+' 响应'+res.t.length+'字';
+                try{
+                  var j=JSON.parse(res.t);
+                  var list=j.items||[];
+                  note+=' items='+list.length+'条';
+                  if(list.length){
+                    exams=[]; seen={};
+                    list.forEach(function(k){
+                      addExam(k.kcmc||'',k.kssj||'',k.cdmc||k.jxdd||'',k.zwh||'');
+                    });
+                    note+=' 解析出'+exams.length+'门';
+                    diag.apiAttempts.push(note);
+                    if(exams.length){ send(); return; }
+                    exams=pageExams; seen=pageSeen;
+                  }else{
+                    note+=' 顶层字段='+Object.keys(j).slice(0,8).join(',');
+                    diag.apiAttempts.push(note);
+                  }
+                }catch(e){
+                  note+=' 非JSON'+(/login|登录|统一身份/.test(res.t)?'(疑似登录页)':'');
+                  diag.apiAttempts.push(note);
+                }
+                tryApi(i+1);
+              })
+              .catch(function(e){
+                diag.apiAttempts.push(label+' -> 请求失败 '+(e&&e.message?e.message:e));
+                tryApi(i+1);
+              });
+            }
+            tryApi(0);
+            })();
+        """.trimIndent()
+        web.evaluateJavascript(js, null)
+    }
+
     inner class Bridge {
         @JavascriptInterface
         fun onQr(data: String) {
@@ -661,6 +852,87 @@ class WebLoginActivity : Activity() {
                 if (data.isEmpty()) Toast.makeText(
                     this@WebLoginActivity, "没找到二维码，等页面加载完或点「微信扫码登录」刷新", Toast.LENGTH_LONG
                 ).show() else if (data.startsWith("data:")) saveQrData(data) else saveQrFromUrl(data)
+            }
+        }
+
+
+        @JavascriptInterface
+        fun onGrabExams(json: String, title: String, url: String) {
+            runOnUiThread {
+                try {
+                    val root = JSONObject(json)
+                    val exams = mutableListOf<Exam>()
+                    val arr = root.optJSONArray("exams") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val course = o.optString("course").trim()
+                        if (course.isEmpty()) continue
+                        exams.add(Exam(
+                            course = course,
+                            time = o.optString("time").trim(),
+                            room = o.optString("room").trim(),
+                            seat = o.optString("seat").trim()
+                        ))
+                    }
+                    if (exams.isEmpty()) {
+                        val d = root.optJSONObject("diag")
+                        val attempts = d?.optJSONArray("apiAttempts")
+                        val diagText = buildString {
+                            appendLine("没导入到考试安排。选好学年学期点「查询」后，再点右上「导入本页考试」。")
+                            appendLine()
+                            appendLine("诊断信息（可长按选择或点复制发给开发者）：")
+                            if (d != null) {
+                                appendLine("域名：" + d.optString("host"))
+                                appendLine("路径：" + d.optString("path"))
+                                appendLine("表格：" + d.optInt("tables") + " 个，框架：" +
+                                    d.optInt("iframes") + " 个，页面文本：" + d.optInt("textLen") + " 字")
+                                appendLine("页面解析考试：" + d.optInt("pageExams") + " 门")
+                                appendLine("学年学期：" + d.optString("term"))
+                                appendLine("接口尝试：")
+                                if (attempts != null && attempts.length() > 0) {
+                                    for (i in 0 until attempts.length())
+                                        appendLine((i + 1).toString() + ". " + attempts.optString(i))
+                                } else appendLine("（无）")
+                            } else appendLine("（无诊断数据）")
+                        }.trim()
+                        val tv = TextView(this@WebLoginActivity).apply {
+                            text = diagText
+                            textSize = 14f
+                            setTextIsSelectable(true)
+                            setPadding(dp(20), dp(16), dp(20), dp(8))
+                        }
+                        android.app.AlertDialog.Builder(this@WebLoginActivity)
+                            .setTitle("考试导入失败")
+                            .setView(ScrollView(this@WebLoginActivity).apply { addView(tv) })
+                            .setPositiveButton("复制诊断") { _, _ ->
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("考试导入诊断", diagText))
+                                Toast.makeText(this@WebLoginActivity, "诊断已复制", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("关闭", null)
+                            .show()
+                        autoMode = false
+                        return@runOnUiThread
+                    }
+                    val preview = exams.sortedBy { it.time }.take(10).joinToString("\n") {
+                        it.course + " " + it.time + " " + it.room +
+                            if (it.seat.isNotEmpty()) " 座位" + it.seat else ""
+                    } + if (exams.size > 10) "\n…共 " + exams.size + " 门" else ""
+                    android.app.AlertDialog.Builder(this@WebLoginActivity)
+                        .setTitle("导入预览：" + exams.size + " 门考试")
+                        .setMessage(preview)
+                        .setPositiveButton("确认导入") { _, _ ->
+                            store.saveExams(exams)
+                            store.lastSync = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date())
+                            Toast.makeText(this@WebLoginActivity,
+                                "导入成功：" + exams.size + " 门考试，回生活页看地点", Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                } catch (e: Exception) {
+                    Toast.makeText(this@WebLoginActivity, "考试导入失败：" + e.message, Toast.LENGTH_LONG).show()
+                }
             }
         }
 
