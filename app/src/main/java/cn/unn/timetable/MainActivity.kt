@@ -1845,6 +1845,7 @@ class MainActivity : Activity() {
         sectionTitle("考试安排")
         val examGroup = settingGroup()
         settingRow(examGroup, "📝 查询考试时间 / 地点 / 座位", "教务") { goExam() }
+        settingRow(examGroup, "🎓 查询各科成绩 / 学分 / 绩点", "教务", divider = false) { goGrade() }
         content.addView(examGroup)
         val exams = store.loadExams().sortedBy { it.time }
         if (exams.isEmpty()) {
@@ -1871,15 +1872,14 @@ class MainActivity : Activity() {
         }
 
 
-        // 成绩查询：登录教务进学生成绩查询，导入后按学年学期看，不合格标红
-        sectionTitle("成绩查询")
-        val gradeGroup = settingGroup()
-        settingRow(gradeGroup, "🎓 查询各科成绩 / 学分 / 绩点", "教务") { goGrade() }
-        content.addView(gradeGroup)
+        // 成绩查询（与考试安排放一起，入口在考试安排组内第二项）：
+        // 登录教务进学生成绩查询，导入后按学年学期看，不合格标红
+        content.addView(text("成绩查询", 15f, ink, bold = true)
+            .apply { setPadding(dp(6), dp(12), dp(6), dp(4)) })
         val grades = store.loadGrades()
         if (grades.isEmpty()) {
             content.addView(text(
-                "还没导入成绩。点上面登录教务（扫码或账号密码），" +
+                "还没导入成绩。点考试安排里的成绩查询登录教务（扫码或账号密码），" +
                     "会自动进入学生成绩查询并导入，之后在这里直接看。",
                 12f, muted
             ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
@@ -1908,7 +1908,7 @@ class MainActivity : Activity() {
                         content.addView(gc)
                     }
                 }
-            content.addView(text("成绩以学校教务系统为准，出分后点上面再查一次最新成绩。",
+            content.addView(text("成绩以学校教务系统为准，出分后点考试安排里的成绩查询再查一次最新成绩。",
                 12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
         }
 
