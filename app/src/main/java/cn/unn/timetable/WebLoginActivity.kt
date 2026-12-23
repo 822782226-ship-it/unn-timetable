@@ -46,12 +46,15 @@ class WebLoginActivity : Activity() {
         private const val JW_KB = "https://jw.unn.edu.cn/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
         // 正方考试信息查询页（根路径部署，与课表同理不带 /jwglxt 前缀）
         private const val JW_EXAM = "https://jw.unn.edu.cn/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
+        // 正方学生成绩查询页（根路径部署 /cjcx/）
+        private const val JW_GRADE = "https://jw.unn.edu.cn/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
     }
 
     private lateinit var web: WebView
     private lateinit var store: Store
     private var scanMode = true
     private var examMode = false
+    private var gradeMode = false
     // 登录后自动流程（学超级课程表）：进教务 -> 个人课表查询 -> 自动抓课表导入
     private val handler = Handler(Looper.getMainLooper())
     private var clickedJw = false
@@ -71,6 +74,7 @@ class WebLoginActivity : Activity() {
         super.onCreate(savedInstanceState)
         store = Store(this)
         examMode = intent.getStringExtra("target") == "exam"
+        gradeMode = intent.getStringExtra("target") == "grade"
         val theme = Themes.byId(store.themeId)
 
         val root = LinearLayout(this).apply {
@@ -87,20 +91,22 @@ class WebLoginActivity : Activity() {
             setOnClickListener { finish() }
         })
         bar.addView(TextView(this).apply {
-            text = if (examMode) "考试查询 · 登录教务" else "登录教务"
+            text = when { examMode -> "考试查询 · 登录教务"; gradeMode -> "成绩查询 · 登录教务"; else -> "登录教务" }
             textSize = 16f
             setTextColor(theme.ink)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setPadding(dp(12), dp(10), 0, 0)
         })
         bar.addView(Button(this).apply {
-            text = if (examMode) "导入本页考试" else "导入本页课表"
+            text = when { examMode -> "导入本页考试"; gradeMode -> "导入本页成绩"; else -> "导入本页课表" }
             isAllCaps = false
-            setOnClickListener { if (examMode) grabExams() else grabPage() }
+            setOnClickListener { when { examMode -> grabExams(); gradeMode -> grabGrades(); else -> grabPage() } }
         })
         root.addView(bar)
         root.addView(TextView(this).apply {
-            text = if (examMode)
+            text = if (gradeMode)
+                "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入学生成绩查询并导入各科成绩、学分和绩点。也可切换账号密码登录。"
+            else if (examMode)
                 "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入考试信息查询并导入考试时间、地点和座位。也可切换账号密码登录。"
             else
                 "微信扫码：点「保存二维码」存相册 → 微信扫一扫选相册图片确认登录。登录后会自动进入教务并导入整学期课表，不用手动点。也可切换账号密码登录。页面太小可双指缩放。"
@@ -198,14 +204,34 @@ class WebLoginActivity : Activity() {
             "var login=has('微信扫码登录')||(has('密码')&&(has('账号登录')||has('用户登录')));" +
             "var table=(has('的课表')||has('课表信息'))&&(has('星期一')||has('星期二'));" +
             "var exam=has('考试信息查询')&&(has('课程名称')||has('考试时间'));" +
+            "var grade=has('学生成绩查询')&&(has('课程名称')||has('课程代码'));" +
             "return (table?'T':'-')+(has('个人课表查询')?'K':'-')" +
             "+(has('教务系统')?'J':'-')+(login?'L':'-')+(exam?'E':'-')" +
-            "+(has('考试信息查询')?'X':'-')+'|'+location.href;})();"
+            "+(has('考试信息查询')?'X':'-')+(grade?'G':'-')+(has('学生成绩查询')?'Y':'-')+'|'+location.href;})();"
         web.evaluateJavascript(js) { value ->
             val raw = value?.trim()?.trim('"') ?: return@evaluateJavascript
             val flags = raw.substringBefore('|')
             val url = raw.substringAfter('|', "")
             if (flags.length < 4) return@evaluateJavascript
+            if (gradeMode) {
+                when {
+                    flags.getOrNull(6) == 'G' && autoGrabbedForUrl != url -> {
+                        autoGrabbedForUrl = url
+                        autoMode = true
+                        Toast.makeText(this, "检测到成绩，正在自动导入…", Toast.LENGTH_SHORT).show()
+                        grabGrades()
+                    }
+                    flags[3] == 'L' -> Unit
+                    (flags[0] == 'T' || flags[1] == 'K' || flags[2] == 'J' ||
+                        flags.getOrNull(7) == 'Y') && !jumpedToJw -> {
+                        jumpedToJw = true
+                        autoMode = true
+                        Toast.makeText(this, "登录成功，正在打开学生成绩查询…", Toast.LENGTH_SHORT).show()
+                        web.loadUrl(JW_GRADE)
+                    }
+                }
+                return@evaluateJavascript
+            }
             if (examMode) {
                 when {
                     flags.getOrNull(4) == 'E' && autoGrabbedForUrl != url -> {
@@ -845,6 +871,149 @@ class WebLoginActivity : Activity() {
         web.evaluateJavascript(js, null)
     }
 
+
+    /**
+     * 抓成绩：先解析学生成绩查询页表格（表头定位学年/学期/课程名称/成绩/学分/绩点），
+     * 再试正方数据接口（路径按当前页目录推导，根路径 /cjcx/，学年学期可空查全部）。
+     * 失败诊断可复制。
+     */
+    private fun grabGrades() {
+        val cur = web.url ?: ""
+        if (!cur.contains("jw.unn.edu.cn")) {
+            jumpedToJw = true
+            autoGrabbedForUrl = ""
+            Toast.makeText(this, "正在进入教务学生成绩查询…", Toast.LENGTH_SHORT).show()
+            web.loadUrl(JW_GRADE)
+            return
+        }
+        val js = """
+            (function(){
+            var grades=[], seen={}, diag={host:location.host,path:location.pathname,tables:0,iframes:0,textLen:0,pageGrades:0,term:'',apiAttempts:[]};
+            function txt(el){
+            try{
+            var c=el.cloneNode(true);
+            c.querySelectorAll('br').forEach(function(b){ b.replaceWith(document.createTextNode(' '));});
+            return (c.textContent||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+            }catch(e){ return ((el.textContent||'')+'').replace(/\s+/g,' ').trim();}
+            }
+            function addGrade(course,score,credit,point,term){
+            course=(course||'').trim(); score=(score||'').trim();
+            credit=(credit||'').trim(); point=(point||'').trim(); term=(term||'').trim();
+            if(!course||course.length<2||course.length>60) return;
+            if(/课程名称|课程代码/.test(course)) return;
+            if(!score) return;
+            var key=[course,score,credit,point,term].join('|');
+            if(seen[key]) return;
+            seen[key]=1;
+            grades.push({course:course,score:score,credit:credit,point:point,term:term});
+            }
+            diag.iframes=document.querySelectorAll('iframe,frame').length;
+            diag.textLen=document.body?document.body.innerText.length:0;
+            var docs=[document];
+            document.querySelectorAll('iframe,frame').forEach(function(f){
+            try{ if(f.contentDocument) docs.push(f.contentDocument);}catch(e){}
+            });
+            docs.forEach(function(doc){
+            doc.querySelectorAll('table').forEach(function(table){
+            diag.tables++;
+            var trs=table.querySelectorAll('tr');
+            var header=null,map={};
+            for(var r=0;r<trs.length;r++){
+            var cells=trs[r].cells||[];
+            var texts=[];
+            for(var i=0;i<cells.length;i++) texts.push(txt(cells[i]));
+            if(header===null){
+            var m={};
+            texts.forEach(function(t,idx){
+            if(t==='学年') m.year=idx;
+            else if(t==='学期') m.term=idx;
+            else if(/课程名称/.test(t)) m.course=idx;
+            else if(t==='成绩'||/总评成绩|最终成绩/.test(t)) m.score=idx;
+            else if(t==='学分') m.credit=idx;
+            else if(t==='绩点') m.point=idx;
+            });
+            if(m.course!==undefined&&m.score!==undefined){
+            header=r; map=m; continue;
+            }
+            }else{
+            var term=((map.year!==undefined?texts[map.year]:'')+' '+
+              (map.term!==undefined?('第'+texts[map.term]+'学期'):'')).trim();
+            addGrade(texts[map.course],texts[map.score],
+            map.credit!==undefined?texts[map.credit]:'',
+            map.point!==undefined?texts[map.point]:'',term);
+            }
+            }
+            });
+            });
+            diag.pageGrades=grades.length;
+            function send(){ UnnBridge.onGrabGrades(JSON.stringify({grades:grades,diag:diag}),
+            document.title, location.href); }
+            function selInfo(id,name){
+              var el=document.querySelector('#'+id)||document.querySelector('select[name="'+name+'"]');
+              if(!el) return {value:'',text:''};
+              var opt=el.options&&el.selectedIndex>=0?el.options[el.selectedIndex]:null;
+              return {value:el.value||'',text:opt?(opt.text||'').trim():''};
+            }
+            var a=selInfo('xnm','xnm'), b=selInfo('xqm','xqm');
+            diag.term='学年下拉 value='+a.value+' 显示='+a.text+
+              '；学期下拉 value='+b.value+' 显示='+b.text;
+            var pageGrades=grades, pageSeen=seen;
+            var dir=location.pathname.replace(/[^\/]*$/,'');
+            var bases=[];
+            [dir,'/cjcx/','/jwglxt/cjcx/'].forEach(function(x){
+              if(x&&bases.indexOf(x)<0) bases.push(x);
+            });
+            var attempts=[];
+            bases.forEach(function(x){
+              attempts.push(x+'cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005');
+            });
+            function tryApi(i){
+              if(i>=attempts.length){ grades=pageGrades; seen=pageSeen; send(); return; }
+              var url=attempts[i];
+              var body='xnm=&xqm=&_search=false&nd='+Date.now()+
+                '&queryModel.showCount=500&queryModel.currentPage=1'+
+                '&queryModel.sortName=&queryModel.sortOrder=asc&time=0';
+              fetch(url,{method:'POST',credentials:'include',
+                headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',
+                'X-Requested-With':'XMLHttpRequest'},body:body})
+              .then(function(r){ return r.text().then(function(t){return {status:r.status,t:t};}); })
+              .then(function(res){
+                var note=url+' xnm= xqm= -> HTTP '+res.status+' 响应'+res.t.length+'字';
+                try{
+                  var j=JSON.parse(res.t);
+                  var list=j.items||[];
+                  note+=' items='+list.length+'条';
+                  if(list.length){
+                    grades=[]; seen={};
+                    list.forEach(function(k){
+                      var term=((k.xnmmc||'')+' '+(k.xqmmc?('第'+k.xqmmc+'学期'):'')).trim();
+                      addGrade(k.kcmc||'',k.cj||'',k.xf||'',k.jd||'',term);
+                    });
+                    note+=' 解析出'+grades.length+'门';
+                    diag.apiAttempts.push(note);
+                    if(grades.length){ send(); return; }
+                    grades=pageGrades; seen=pageSeen;
+                  }else{
+                    note+=' 顶层字段='+Object.keys(j).slice(0,8).join(',');
+                    diag.apiAttempts.push(note);
+                  }
+                }catch(e){
+                  note+=' 非JSON'+(/login|登录|统一身份/.test(res.t)?'(疑似登录页)':'');
+                  diag.apiAttempts.push(note);
+                }
+                tryApi(i+1);
+              })
+              .catch(function(e){
+                diag.apiAttempts.push(url+' -> 请求失败 '+(e&&e.message?e.message:e));
+                tryApi(i+1);
+              });
+            }
+            tryApi(0);
+            })();
+        """.trimIndent()
+        web.evaluateJavascript(js, null)
+    }
+
     inner class Bridge {
         @JavascriptInterface
         fun onQr(data: String) {
@@ -855,6 +1024,88 @@ class WebLoginActivity : Activity() {
             }
         }
 
+
+
+        @JavascriptInterface
+        fun onGrabGrades(json: String, title: String, url: String) {
+            runOnUiThread {
+                try {
+                    val root = JSONObject(json)
+                    val grades = mutableListOf<Grade>()
+                    val arr = root.optJSONArray("grades") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val course = o.optString("course").trim()
+                        if (course.isEmpty()) continue
+                        grades.add(Grade(
+                            course = course,
+                            score = o.optString("score").trim(),
+                            credit = o.optString("credit").trim(),
+                            point = o.optString("point").trim(),
+                            term = o.optString("term").trim()
+                        ))
+                    }
+                    if (grades.isEmpty()) {
+                        val d = root.optJSONObject("diag")
+                        val attempts = d?.optJSONArray("apiAttempts")
+                        val diagText = buildString {
+                            appendLine("没导入到成绩。选好学年学期点「查询」后，再点右上「导入本页成绩」。")
+                            appendLine()
+                            appendLine("诊断信息（可长按选择或点复制发给开发者）：")
+                            if (d != null) {
+                                appendLine("域名：" + d.optString("host"))
+                                appendLine("路径：" + d.optString("path"))
+                                appendLine("表格：" + d.optInt("tables") + " 个，框架：" +
+                                    d.optInt("iframes") + " 个，页面文本：" + d.optInt("textLen") + " 字")
+                                appendLine("页面解析成绩：" + d.optInt("pageGrades") + " 门")
+                                appendLine("学年学期：" + d.optString("term"))
+                                appendLine("接口尝试：")
+                                if (attempts != null && attempts.length() > 0) {
+                                    for (i in 0 until attempts.length())
+                                        appendLine((i + 1).toString() + ". " + attempts.optString(i))
+                                } else appendLine("（无）")
+                            } else appendLine("（无诊断数据）")
+                        }.trim()
+                        val tv = TextView(this@WebLoginActivity).apply {
+                            text = diagText
+                            textSize = 14f
+                            setTextIsSelectable(true)
+                            setPadding(dp(20), dp(16), dp(20), dp(8))
+                        }
+                        android.app.AlertDialog.Builder(this@WebLoginActivity)
+                            .setTitle("成绩导入失败")
+                            .setView(ScrollView(this@WebLoginActivity).apply { addView(tv) })
+                            .setPositiveButton("复制诊断") { _, _ ->
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("成绩导入诊断", diagText))
+                                Toast.makeText(this@WebLoginActivity, "诊断已复制", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("关闭", null)
+                            .show()
+                        autoMode = false
+                        return@runOnUiThread
+                    }
+                    val preview = grades.take(10).joinToString("\n") {
+                        it.course + " " + it.score +
+                            if (it.credit.isNotEmpty()) " 学分" + it.credit else ""
+                    } + if (grades.size > 10) "\n…共 " + grades.size + " 门" else ""
+                    android.app.AlertDialog.Builder(this@WebLoginActivity)
+                        .setTitle("导入预览：" + grades.size + " 门成绩")
+                        .setMessage(preview)
+                        .setPositiveButton("确认导入") { _, _ ->
+                            store.saveGrades(grades)
+                            store.lastSync = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date())
+                            Toast.makeText(this@WebLoginActivity,
+                                "导入成功：" + grades.size + " 门成绩，回生活页看", Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                } catch (e: Exception) {
+                    Toast.makeText(this@WebLoginActivity, "成绩导入失败：" + e.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
 
         @JavascriptInterface
         fun onGrabExams(json: String, title: String, url: String) {

@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "新增考试地址查询：生活页点查询登录教务，自动进考试信息查询导入时间/地点/座位；删除宿舍水电/电费查询。", "versionCode": 29, "versionName": "1.7.1"}
+{"apkUrl": "https://github.com/822782226-ship-it/unn-timetable/releases/latest/download/unn-timetable.apk", "notes": "新增成绩查询：生活页点查询登录教务，自动进学生成绩查询导入成绩/学分/绩点，按学年学期展示，不合格标红。", "versionCode": 30, "versionName": "1.7.2"}

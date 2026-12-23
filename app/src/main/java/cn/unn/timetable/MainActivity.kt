@@ -437,6 +437,12 @@ class MainActivity : Activity() {
             .putExtra("target", "exam"))
     }
 
+    /** 成绩查询：登录教务后自动进学生成绩查询并导入。 */
+    private fun goGrade() {
+        startActivity(android.content.Intent(this, WebLoginActivity::class.java)
+            .putExtra("target", "grade"))
+    }
+
     /** 周次文案整理成超表样式：第3-4周 | 第6-8周 | ... */
     private fun prettyWeeks(weeks: String): String =
         weeks.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
@@ -1861,6 +1867,48 @@ class MainActivity : Activity() {
                 content.addView(ec)
             }
             content.addView(text("考试安排以学校教务系统为准，临考前点上面再查一次最新地点。",
+                12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
+        }
+
+
+        // 成绩查询：登录教务进学生成绩查询，导入后按学年学期看，不合格标红
+        sectionTitle("成绩查询")
+        val gradeGroup = settingGroup()
+        settingRow(gradeGroup, "🎓 查询各科成绩 / 学分 / 绩点", "教务") { goGrade() }
+        content.addView(gradeGroup)
+        val grades = store.loadGrades()
+        if (grades.isEmpty()) {
+            content.addView(text(
+                "还没导入成绩。点上面登录教务（扫码或账号密码），" +
+                    "会自动进入学生成绩查询并导入，之后在这里直接看。",
+                12f, muted
+            ).apply { setPadding(dp(6), dp(2), dp(6), dp(4)) })
+        } else {
+            grades.groupBy { it.term.ifEmpty { "其他" } }
+                .entries.sortedByDescending { it.key }
+                .forEach { (term, list) ->
+                    content.addView(text(term, 14f, muted, bold = true)
+                        .apply { setPadding(dp(6), dp(8), dp(6), dp(4)) })
+                    list.forEach { g ->
+                        val num = g.score.toDoubleOrNull()
+                        val failed = (num != null && num < 60) ||
+                            g.score.contains("不合格") || g.score.contains("不及格") ||
+                            g.score.contains("未通过")
+                        val gc = card(surface)
+                        gc.addView(text(g.course, 16f, ink, bold = true))
+                        val detail = listOf(
+                            "成绩 ${g.score}",
+                            if (g.credit.isNotEmpty()) "学分 ${g.credit}" else "",
+                            if (g.point.isNotEmpty()) "绩点 ${g.point}" else ""
+                        ).filter { it.isNotEmpty() }.joinToString(" · ")
+                        gc.addView(text(detail, 14f,
+                            if (failed) android.graphics.Color.rgb(220, 38, 38) else muted,
+                            bold = failed)
+                            .apply { setPadding(0, dp(6), 0, 0) })
+                        content.addView(gc)
+                    }
+                }
+            content.addView(text("成绩以学校教务系统为准，出分后点上面再查一次最新成绩。",
                 12f, muted).apply { setPadding(dp(6), 0, dp(6), dp(4)) })
         }
 
